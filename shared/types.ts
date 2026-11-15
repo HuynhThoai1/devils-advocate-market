@@ -13,12 +13,12 @@ export enum BlockedReason {
 }
 
 export const BLOCKED_REASON_LABELS: Record<BlockedReason, string> = {
-  [BlockedReason.NONE]: "Khong co loi",
-  [BlockedReason.PAUSED]: "Vault dang tam dung (Emergency Pause)",
-  [BlockedReason.PAYEE_NOT_ALLOWED]: "Dia chi nhan khong nam trong Allowlist",
-  [BlockedReason.EXCEEDS_PER_TX_CAP]: "Vuot han muc toi da moi giao dich (perTxCap)",
-  [BlockedReason.EXCEEDS_DAILY_CAP]: "Vuot han muc chi tieu trong ngay (dailyCap)",
-  [BlockedReason.UNAUTHORIZED_AGENT]: "Nguoi goi khong phai Buyer Agent duoc uy quyen",
+  [BlockedReason.NONE]: "No error",
+  [BlockedReason.PAUSED]: "Vault is paused (Emergency Kill-Switch)",
+  [BlockedReason.PAYEE_NOT_ALLOWED]: "Payee address is not in allowlist",
+  [BlockedReason.EXCEEDS_PER_TX_CAP]: "Amount exceeds per-transaction cap (perTxCap)",
+  [BlockedReason.EXCEEDS_DAILY_CAP]: "Amount exceeds daily spending cap (dailyCap)",
+  [BlockedReason.UNAUTHORIZED_AGENT]: "Caller is not the authorized Buyer Agent",
 };
 
 export enum ChallengeStatus {
@@ -28,9 +28,9 @@ export enum ChallengeStatus {
 }
 
 export const CHALLENGE_STATUS_LABELS: Record<ChallengeStatus, string> = {
-  [ChallengeStatus.Open]: "Open (Dang phan bien)",
-  [ChallengeStatus.Refuted]: "Refuted (Da tim ra loi - Chan chi)",
-  [ChallengeStatus.Cleared]: "Cleared (Khong ai bac duoc - Cho qua)",
+  [ChallengeStatus.Open]: "Open (Challenge Window Active)",
+  [ChallengeStatus.Refuted]: "Refuted (Bug Proven — Payment Blocked)",
+  [ChallengeStatus.Cleared]: "Cleared (No Valid Counterexample — Approved)",
 };
 
 export interface PayWithBudgetOptions {
@@ -118,6 +118,7 @@ export interface DemoTimelineEvent {
   id: string;
   timestamp: string;
   stepLabel: string;
+  stageId?: DemoStageId;
   contract: "BudgetVault" | "ChallengeMarket" | "x402" | "BuyerAgent" | "Verifier";
   eventType: OnChainEventType;
   summary: string;
@@ -127,4 +128,33 @@ export interface DemoTimelineEvent {
   reasonCode?: BlockedReason;
   txHash?: string;
   metadata?: Record<string, unknown>;
+}
+
+export type DemoRunMode = "mock" | "hybrid" | "live";
+
+export type DemoStageId =
+  | "idle"
+  | "intro"
+  | "buy_quotes"
+  | "prompt_injection"
+  | "open_challenge_1"
+  | "critics_verify"
+  | "refuted_saved"
+  | "patched_cleared"
+  | "explorer_recap";
+
+export interface DemoStateSnapshot {
+  mode: DemoRunMode;
+  stage: DemoStageId;
+  isRunningDemo: boolean;
+  vaultBalanceUsdc: string;
+  dailySpentUsdc: string;
+  activeChallengeId: number | null;
+  challengeDeadlineMs: number | null;
+  contracts: {
+    budgetVault: string;
+    challengeMarket: string;
+    usdc: string;
+  };
+  events: DemoTimelineEvent[];
 }
