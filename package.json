@@ -1,0 +1,28 @@
+{
+  "name": "devils-advocate-market",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Devil's Advocate Market: Two-layer deterministic guardrail and pre-execution bug bounty for AI agents on Avalanche Fuji",
+  "workspaces": [
+    "apps/*",
+    "services/*",
+    "contracts"
+  ],
+  "scripts": {
+    "demo": "npx tsx scripts/run-demo.ts",
+    "demo:mock": "npx tsx scripts/mock-events.ts",
+    "dev:dashboard": "npm --workspace=apps/dashboard run dev",
+    "dev:agent": "npm --workspace=services/buyer-agent run dev",
+    "dev:paid-apis": "npm --workspace=services/paid-apis run dev",
+    "dev:critic-a": "npm --workspace=services/critics run dev:a",
+    "dev:critic-b": "npm --workspace=services/critics run dev:b",
+    "dev:verifier": "npm --workspace=services/verifier run dev",
+    "contracts:test": "npm --workspace=contracts run test",
+    "contracts:compile": "npm --workspace=contracts run compile"
+  },
+  "devDependencies": {
+    "dotenv": "^16.4.5",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}

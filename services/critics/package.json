@@ -1,0 +1,25 @@
+{
+  "name": "@unihack/critics",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:a": "CRITIC_MODE=A tsx watch src/index.ts",
+    "dev:b": "CRITIC_MODE=B tsx watch src/index.ts",
+    "start:a": "CRITIC_MODE=A tsx src/index.ts",
+    "start:b": "CRITIC_MODE=B tsx src/index.ts"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4",
+    "express": "^4.21.1",
+    "x402-express": "^0.7.3"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}

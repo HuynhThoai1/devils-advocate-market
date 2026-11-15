@@ -1,0 +1,29 @@
+{
+  "chainId": 43113,
+  "network": "avalanche-fuji",
+  "rpcUrl": "https://api.avax-test.network/ext/bc/C/rpc",
+  "explorerUrl": "https://testnet.snowtrace.io",
+  "usdc": "0x5425890298aed601595a70AB815c96711a31Bc65",
+  "contracts": {
+    "budgetVault": "0x0000000000000000000000000000000000000000",
+    "challengeMarket": "0x0000000000000000000000000000000000000000"
+  },
+  "actors": {
+    "owner": "0x0000000000000000000000000000000000000000",
+    "buyerAgent": "0x0000000000000000000000000000000000000000",
+    "vendorA": "0x1111111111111111111111111111111111111111",
+    "vendorB": "0x2222222222222222222222222222222222222222",
+    "criticA": "0x3333333333333333333333333333333333333333",
+    "criticB": "0x4444444444444444444444444444444444444444",
+    "verifier": "0x5555555555555555555555555555555555555555",
+    "rogueAddress": "0xDeadBeef00000000000000000000000000009999"
+  },
+  "policyDefaults": {
+    "perTxCapUsdc": "0.25",
+    "dailyCapUsdc": "1.00",
+    "largeThresholdUsdc": "0.25",
+    "bountyUsdc": "0.20",
+    "criticStakeUsdc": "0.02",
+    "challengeWindowSeconds": 30
+  }
+}
