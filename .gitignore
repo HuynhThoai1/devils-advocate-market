@@ -12,6 +12,8 @@ dist/
 build/
 **/dist/
 **/build/
+*.tsbuildinfo
+**/*.tsbuildinfo
 contracts/artifacts/
 contracts/cache/
 contracts/typechain-types/
