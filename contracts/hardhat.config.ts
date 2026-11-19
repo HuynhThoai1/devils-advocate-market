@@ -37,6 +37,20 @@ const config: HardhatUserConfig = {
       accounts,
     },
   },
+  // Verify ma nguon tren Routescan (explorer cua Fuji, snowtrace.io). apiKey la gia tri tuy y.
+  etherscan: {
+    apiKey: { avalancheFuji: "verifyContract" },
+    customChains: [
+      {
+        network: "avalancheFuji",
+        chainId: 43113,
+        urls: {
+          apiURL: "https://api.routescan.io/v2/network/testnet/evm/43113/etherscan",
+          browserURL: "https://testnet.snowtrace.io",
+        },
+      },
+    ],
+  },
 };
 
 export default config;
