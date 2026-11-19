@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Contract, JsonRpcProvider, Wallet, ZeroAddress } from "ethers";
 import type { VerifyRequest } from "../../../shared/types.js";
 import { HttpError, verifyAndResolve } from "./verify.js";
+import { allowedHostsFrom } from "./vendor.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
@@ -19,6 +20,8 @@ const marketAbi = JSON.parse(fs.readFileSync(path.join(sharedDir, "abi/Challenge
 // RPC_URL ghi de khi chay hardhat node (vd http://127.0.0.1:8545); mac dinh la Fuji.
 const RPC_URL = process.env.RPC_URL || process.env.AVALANCHE_FUJI_RPC_URL || addresses.rpcUrl;
 const MARKET_ADDRESS = process.env.CHALLENGE_MARKET_ADDRESS || addresses.contracts.challengeMarket;
+
+const ALLOWED_HOSTS = allowedHostsFrom(process.env.VENDOR_URL);
 
 const VERIFIER_PK =
   process.env.VERIFIER_PRIVATE_KEY ||
@@ -38,6 +41,7 @@ app.get("/health", (_req, res) => {
     status: "ok",
     signerAddress: verifierWallet.address,
     marketAddress: MARKET_ADDRESS,
+    allowedHosts: ALLOWED_HOSTS,
     port: PORT,
   });
 });
@@ -56,6 +60,7 @@ app.post("/verify", async (req, res) => {
       chainId,
       marketAddress: MARKET_ADDRESS,
       localDir: path.join(sharedDir, "artifacts-sample"),
+      allowedHosts: ALLOWED_HOSTS,
     });
     res.json(result);
   } catch (err) {

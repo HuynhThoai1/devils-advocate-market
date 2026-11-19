@@ -4,15 +4,10 @@ import { getAddress, isAddress, type Contract, type Wallet } from "ethers";
 import type { VerifyRequest, VerifyResponse } from "../../../shared/types.js";
 import { fileHash, signVerdict, witnessHashOf, witnessToString } from "../../../shared/challenge-crypto.js";
 import { runHarness } from "./runner.js";
+import { HttpError } from "./http-error.js";
+import { assertAllowedUrl, createSerialQueue, fetchVendorBytes } from "./vendor.js";
 
-export class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string
-  ) {
-    super(message);
-  }
-}
+export { HttpError };
 
 const STATUS_CLEARED = 2n;
 
@@ -24,18 +19,10 @@ export interface VerifyDeps {
   marketAddress: string;
   /** Thu muc chua artifact/harness mau, dung khi request khong kem URL. */
   localDir: string;
-  /** Tai noi dung file theo URL; co the thay the khi test. */
+  /** Chi tai artifact/harness tu cac host nay (lay tu VENDOR_URL). Host khac tra 400. */
+  allowedHosts: string[];
+  /** Tai noi dung file theo URL (da qua allowlist); co the thay the khi test. */
   fetchBytes?: (url: string) => Promise<Uint8Array>;
-}
-
-async function defaultFetchBytes(url: string): Promise<Uint8Array> {
-  const parsed = new URL(url);
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new HttpError(400, "chi chap nhan URL http hoac https");
-  }
-  const res = await fetch(url);
-  if (!res.ok) throw new HttpError(400, `khong tai duoc ${url}: HTTP ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
 }
 
 /** Lay file theo URL; neu khong co URL thi tim trong thu muc mau file nao khop hash tren chain. */
@@ -47,7 +34,8 @@ async function loadByHash(
   deps: VerifyDeps
 ): Promise<Buffer | Uint8Array> {
   if (url) {
-    const bytes = await (deps.fetchBytes ?? defaultFetchBytes)(url);
+    assertAllowedUrl(url, deps.allowedHosts);
+    const bytes = await (deps.fetchBytes ?? ((u: string) => fetchVendorBytes(u, deps.allowedHosts)))(url);
     if (fileHash(bytes) !== expectedHash) throw new HttpError(400, `hash ${label} khong khop tren chain`);
     return bytes;
   }
@@ -61,12 +49,7 @@ async function loadByHash(
 }
 
 // Moi lan resolve gui giao dich tu cung mot vi, nen xep hang de tranh trung nonce.
-let sendQueue: Promise<unknown> = Promise.resolve();
-function serial<T>(fn: () => Promise<T>): Promise<T> {
-  const run = sendQueue.then(fn, fn);
-  sendQueue = run.catch(() => undefined);
-  return run;
-}
+const serial = createSerialQueue();
 
 export async function verifyAndResolve(req: VerifyRequest, deps: VerifyDeps): Promise<VerifyResponse> {
   // 1. Kiem tra dau vao

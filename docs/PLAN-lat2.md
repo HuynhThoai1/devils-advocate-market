@@ -325,7 +325,10 @@ Các quyết định dưới đây **thay thế** những chỗ mâu thuẫn tro
 - Verifier giữ `node:vm`, **thêm timeout 3 giây**. Thêm đối chiếu `keccak256` của artifact và harness với `artifactHash`, `harnessHash` trên chain, và gọi `resolve` sau khi ký.
 - Hash và digest dùng chung nằm ở `shared/challenge-crypto.ts` (`fileHash`, `witnessHashOf`, `verifierDigest`, `signVerdict`); Critic ở Phase 4 import lại, không tự tính. Vector cố định: `shared/test-vectors/verifier-digest.json`.
 - `VerifyResponse` thêm trường tùy chọn `resolveTxHash`. Verifier đọc RPC từ `RPC_URL` (nếu có), nếu không thì `AVALANCHE_FUJI_RPC_URL`; chainId lấy từ RPC, không lấy từ env.
-- Critic giữ cấu trúc hiện có (`CRITIC_MODE=A|B`, cổng 4002/4003, seed `CRITIC_B_SEED`).
+- Critic giữ cấu trúc hiện có (`CRITIC_MODE=A|B` chọn danh tính, khóa và cổng 4002/4003; seed `CRITIC_B_SEED`). `CRITIC_STRATEGY=examples|fuzz` chọn chiến lược, mặc định A = `examples`, B = `fuzz`. Một lượt tìm chạy trong một lần gọi vm (`runSearch` ở `services/verifier/src/runner.ts`), timeout cả lượt = `min(deadline - 5 giây, 20 giây)`; tìm thấy thì chạy lại ứng viên qua `runHarness`, rồi `approve` cọc, `submit`, gọi Verifier `/verify`.
+- Verifier và Critic chỉ tải artifact/harness từ host của `VENDOR_URL` (so sánh theo `host:cổng`, `localhost` khác `127.0.0.1`); host khác trả 400 (Verifier) hoặc lỗi 400 (Critic).
+- Kết quả Critic B với seed mặc định `CRITIC_B_SEED=42` trên bản lỗi: tìm ra lỗi ở **lần thử thứ 1** với `{ "total": 602, "weights": [9, 7, 2] }` (seed 1: lần 3; seed 7: lần 1; seed 2026: lần 2). Không còn là `{ total: 100, weights: [1,1,1] }` như README/dashboard mô tả. Trên bản sửa, 2.000 ứng viên không tìm ra lỗi.
+- Lát 3 hiện tự gọi Verifier `/verify` sau `/review` của Critic B (`services/buyer-agent/src/index.ts`). Vì Critic đã nộp bài và gọi Verifier, lần gọi thứ hai sẽ trả 400 ("không có bài nộp đang chờ"). Lát 3 nên đọc `verify` trong phản hồi `/review` thay vì gọi lại.
 - `shared/types.ts`: **chỉ được thêm trường tùy chọn**, không đổi hay xóa trường đã có.
 
 ### 8.5 Các chỗ cần nhớ khi làm theo

@@ -5,6 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Wallet, getBytes, verifyMessage } from "ethers";
 import { HARNESS_TIMEOUT_MS, runHarness } from "../src/runner.js";
+import { HttpError, verifyAndResolve } from "../src/verify.js";
+import { allowedHostsFrom, assertAllowedUrl } from "../src/vendor.js";
 import { signVerdict, verifierDigest, witnessHashOf, witnessToString } from "../../../shared/challenge-crypto.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -156,4 +158,61 @@ describe("hash, digest, chu ky khop verifier-digest.json", () => {
       assert.equal(verifyMessage(getBytes(c.digest), signature), vector.verifierAddress);
     });
   }
+});
+
+describe("allowlist host cua VENDOR_URL", () => {
+  it("allowedHostsFrom lay host (kem cong) cua VENDOR_URL; khong co thi rong", () => {
+    assert.deepEqual(allowedHostsFrom("http://localhost:4001/files"), ["localhost:4001"]);
+    assert.deepEqual(allowedHostsFrom("HTTPS://Vendor.Example.com"), ["vendor.example.com"]);
+    assert.deepEqual(allowedHostsFrom(undefined), []);
+    assert.deepEqual(allowedHostsFrom("khong-phai-url"), []);
+  });
+
+  it("assertAllowedUrl chap nhan host cho phep, tu choi host khac, cong khac, giao thuc la", () => {
+    const hosts = ["localhost:4001"];
+    assert.equal(assertAllowedUrl("http://localhost:4001/artifacts/buggy", hosts).pathname, "/artifacts/buggy");
+    for (const url of [
+      "http://evil.example.com/a.js",
+      "http://localhost:4002/a.js",
+      "http://127.0.0.1:4001/a.js",
+      "http://localhost:4001.evil.com/a.js",
+      "http://user@evil.com:4001@localhost:4001/a.js",
+      "file:///etc/passwd",
+      "ftp://localhost:4001/a.js",
+      "khong-phai-url",
+    ]) {
+      assert.throws(() => assertAllowedUrl(url, hosts), (e: unknown) => e instanceof HttpError && e.status === 400, url);
+    }
+    assert.throws(() => assertAllowedUrl("http://localhost:4001/a.js", []), HttpError);
+  });
+
+  it("verifyAndResolve tra 400 khi artifactUrl o host la, khong tai tu host la", async () => {
+    const critic = "0x2222222222222222222222222222222222222222";
+    const vectorKey = "0x" + "0".repeat(63) + "1";
+    const witness = { total: 100, weights: [1, 1, 1] };
+    const fakeMarket = {
+      challenges: async () => ({ opener: critic, status: 0n, artifactHash: "0x" + "00".repeat(32), harnessHash: "0x" + "00".repeat(32) }),
+      submissions: async () => witnessHashOf(critic, witnessToString(witness)),
+    };
+    const fetched: string[] = [];
+    await assert.rejects(
+      verifyAndResolve(
+        { challengeId: 1, critic, witness, artifactUrl: "http://evil.example.com/a.js", harnessUrl: "http://localhost:4001/h.js" },
+        {
+          market: fakeMarket as never,
+          wallet: new Wallet(vectorKey),
+          chainId: 31337n,
+          marketAddress: critic,
+          localDir: "/nonexistent",
+          allowedHosts: ["localhost:4001"],
+          fetchBytes: async (url: string) => {
+            fetched.push(url);
+            return new Uint8Array();
+          },
+        }
+      ),
+      (e: unknown) => e instanceof HttpError && e.status === 400 && /allowlist/.test(e.message)
+    );
+    assert.ok(!fetched.some((u) => u.includes("evil")), "khong duoc tai tu host la");
+  });
 });

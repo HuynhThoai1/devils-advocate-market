@@ -65,3 +65,55 @@ this.verdictJson = JSON.stringify(check(JSON.parse(witnessJson), split));`,
     };
   }
 }
+
+export interface SearchOutcome {
+  /** Chi so ung vien dau tien lam harness tra ok: false, hoac -1 neu khong co. */
+  foundIndex: number;
+  /** So ung vien da thu (tinh ca ung vien dang chay khi het gio). */
+  attempts: number;
+  timedOut: boolean;
+  /** Loi khong the chay lan tim (vd artifact khong nap duoc). */
+  error?: string;
+}
+
+/**
+ * Chay CA LUOT tim phan vi du trong MOT lan goi vm (khong tao context cho tung ung vien).
+ * Timeout ap cho ca luot. Ung vien lam artifact nem loi bi bo qua (khong chung minh duoc loi).
+ */
+export function runSearch(
+  artifactCode: string,
+  harnessCode: string,
+  candidates: SplitWitness[],
+  timeoutMs: number
+): SearchOutcome {
+  const context = vm.createContext(
+    { candidatesJson: JSON.stringify(candidates), attempts: 0, foundIndex: -1 },
+    { codeGeneration: { strings: false, wasm: false } }
+  );
+  const state = context as Record<string, number>;
+
+  try {
+    vm.runInContext(
+      `${stripExports(artifactCode)}
+${stripExports(harnessCode)}
+const cands = JSON.parse(candidatesJson);
+for (let i = 0; i < cands.length; i++) {
+  this.attempts = i + 1;
+  let r;
+  try { r = check(cands[i], split); } catch (e) { continue; }
+  if (r && r.ok === false) { this.foundIndex = i; break; }
+}`,
+      context,
+      { timeout: timeoutMs }
+    );
+    return { foundIndex: state.foundIndex, attempts: state.attempts, timedOut: false };
+  } catch (err) {
+    const message = (err as Error)?.message ?? String(err);
+    return {
+      foundIndex: state.foundIndex,
+      attempts: state.attempts,
+      timedOut: /timed out/i.test(message),
+      error: /timed out/i.test(message) ? undefined : message,
+    };
+  }
+}

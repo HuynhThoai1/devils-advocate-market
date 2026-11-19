@@ -82,6 +82,12 @@ export interface CriticReviewResponse {
   witness?: SplitWitness;
   submitTxHash?: string;
   notes?: string;
+  /** Ket qua Verifier /verify khi Critic da nop bai va goi Verifier. */
+  verify?: VerifyResponse;
+  /** So ung vien da thu trong luot tim. */
+  attempts?: number;
+  /** Ly do khi found = false (vd "hash mismatch"). */
+  reason?: string;
 }
 
 export interface VerifyRequest {
