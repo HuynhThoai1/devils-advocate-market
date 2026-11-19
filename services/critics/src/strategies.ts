@@ -4,6 +4,8 @@ import type { SplitWitness } from "../../../shared/types.js";
 export interface Strategy {
   name: "examples" | "fuzz";
   candidates(): SplitWitness[];
+  /** Thu gon phan vi du sau khi tim thay (toi da SHRINK_MAX_STEPS lan chay harness). */
+  shrink: boolean;
 }
 
 /** Critic A: 5 input chia het co san. Voi ban loi van ra found: false (dung kich ban demo). */
@@ -17,6 +19,7 @@ export const EXAMPLE_INPUTS: SplitWitness[] = [
 
 export const examplesStrategy: Strategy = {
   name: "examples",
+  shrink: false,
   candidates: () => EXAMPLE_INPUTS.map((w) => ({ total: w.total, weights: [...w.weights] })),
 };
 
@@ -48,7 +51,7 @@ export function fuzzCandidates(seed: number, max: number = FUZZ_MAX_CANDIDATES):
 }
 
 export function fuzzStrategy(seed: number): Strategy {
-  return { name: "fuzz", candidates: () => fuzzCandidates(seed) };
+  return { name: "fuzz", shrink: true, candidates: () => fuzzCandidates(seed) };
 }
 
 export function getStrategy(name: string, seed: number): Strategy {

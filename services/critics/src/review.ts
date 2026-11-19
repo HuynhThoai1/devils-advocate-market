@@ -3,7 +3,7 @@ import path from "node:path";
 import { getAddress, type Contract } from "ethers";
 import type { CriticReviewRequest, CriticReviewResponse, SplitWitness, VerifyResponse } from "../../../shared/types.js";
 import { fileHash, witnessHashOf, witnessToString } from "../../../shared/challenge-crypto.js";
-import { runHarness, runSearch } from "../../verifier/src/runner.js";
+import { runHarness, runSearch, SHRINK_MAX_STEPS } from "../../verifier/src/runner.js";
 import { HttpError } from "../../verifier/src/http-error.js";
 import { assertAllowedUrl, createSerialQueue, fetchVendorBytes } from "../../verifier/src/vendor.js";
 import type { Strategy } from "./strategies.js";
@@ -87,7 +87,13 @@ export async function reviewChallenge(req: CriticReviewRequest, deps: ReviewDeps
   if (budgetMs <= 0) return notFound("khong du thoi gian truoc deadline de tim phan vi du");
 
   const candidates = deps.strategy.candidates();
-  const search = runSearch(artifactCode, harnessCode, candidates, budgetMs);
+  const search = runSearch(
+    artifactCode,
+    harnessCode,
+    candidates,
+    budgetMs,
+    deps.strategy.shrink ? { shrink: { maxSteps: SHRINK_MAX_STEPS } } : {}
+  );
   if (search.foundIndex < 0) {
     const why = search.timedOut
       ? `het gio sau ${budgetMs}ms (da thu ${search.attempts} ung vien)`
@@ -97,19 +103,25 @@ export async function reviewChallenge(req: CriticReviewRequest, deps: ReviewDeps
     return notFound(why, { attempts: search.attempts });
   }
 
-  // 4. Chay lai dung ung vien do mot lan qua runner thuong de chac chan truoc khi nop.
-  const witness: SplitWitness = candidates[search.foundIndex];
-  const confirm = runHarness(artifactCode, harnessCode, witness);
-  if (confirm.ok) {
+  // 4. Chay lai MOT lan qua runner thuong de chac chan truoc khi nop: uu tien ban da thu gon,
+  //    neu khong tai lap duoc thi quay ve phan vi du goc.
+  const original: SplitWitness = candidates[search.foundIndex];
+  let witness: SplitWitness = original;
+  let shrinkNote = "";
+  if (search.shrunk && !runHarness(artifactCode, harnessCode, search.shrunk).ok) {
+    witness = search.shrunk;
+    shrinkNote = ` Phan vi du goc ${witnessToString(original)} da thu gon con ${witnessToString(witness)} sau ${search.shrinkSteps} buoc.`;
+  } else if (runHarness(artifactCode, harnessCode, original).ok) {
     return notFound("ung vien khong tai lap duoc khi chay lai, bo qua", { attempts: search.attempts });
   }
+  const foundNote = `Tim thay sau ${search.attempts} lan thu (${deps.strategy.name}).${shrinkNote}`;
 
   const critic = getAddress(deps.address);
   const witnessHash = witnessHashOf(critic, witnessToString(witness));
   const found = { ...base, found: true, challengeId: req.challengeId, witnessHash, witness, attempts: search.attempts };
 
   if (!deps.chain) {
-    return { ...found, notes: "Chua cau hinh ChallengeMarket: chi tim, khong nop bai." } as CriticReviewResponse;
+    return { ...found, notes: `${foundNote} Chua cau hinh ChallengeMarket: chi tim, khong nop bai.` } as CriticReviewResponse;
   }
 
   // 5. Approve tien coc, submit.
@@ -134,7 +146,7 @@ export async function reviewChallenge(req: CriticReviewRequest, deps: ReviewDeps
 
   // 6. Goi Verifier /verify (Verifier se goi resolve).
   let verify: VerifyResponse | undefined;
-  let notes = "Da nop bai va gui sang Verifier.";
+  let notes = `${foundNote} Da nop bai va gui sang Verifier.`;
   try {
     const post =
       deps.fetchVerify ??
@@ -149,9 +161,9 @@ export async function reviewChallenge(req: CriticReviewRequest, deps: ReviewDeps
     });
     const body = await res.json();
     if (res.ok) verify = body as VerifyResponse;
-    else notes = `Da nop bai nhung Verifier tra loi HTTP ${res.status}: ${body?.error ?? "khong ro"}`;
+    else notes = `${foundNote} Da nop bai nhung Verifier tra loi HTTP ${res.status}: ${body?.error ?? "khong ro"}`;
   } catch (err) {
-    notes = `Da nop bai nhung khong goi duoc Verifier: ${(err as Error).message}`;
+    notes = `${foundNote} Da nop bai nhung khong goi duoc Verifier: ${(err as Error).message}`;
   }
 
   return { ...found, submitTxHash, verify, notes } as CriticReviewResponse;

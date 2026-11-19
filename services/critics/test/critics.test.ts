@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fileHash, witnessHashOf, witnessToString } from "../../../shared/challenge-crypto.js";
-import { runSearch } from "../../verifier/src/runner.js";
+import { runHarness, runSearch, SHRINK_MAX_STEPS } from "../../verifier/src/runner.js";
 import { HttpError } from "../../verifier/src/http-error.js";
 import { examplesStrategy, EXAMPLE_INPUTS, FUZZ_MAX_CANDIDATES, fuzzCandidates, fuzzStrategy } from "../src/strategies.js";
 import { reviewChallenge, type ReviewDeps } from "../src/review.js";
@@ -15,9 +15,12 @@ const bytes = (n: string) => new Uint8Array(fs.readFileSync(path.join(dir, n)));
 const text = (n: string) => fs.readFileSync(path.join(dir, n), "utf8");
 
 const SEED = 42;
-// Voi seed 42 (CRITIC_B_SEED mac dinh) Critic B tim ra loi o LAN THU 1: { total: 602, weights: [9, 7, 2] }.
+// Voi seed 42 (CRITIC_B_SEED mac dinh) Critic B tim ra loi o LAN THU 1: { total: 602, weights: [9, 7, 2] },
+// sau do thu gon con { total: 1, weights: [1, 2] } sau 10 buoc (split(1, [1, 2]) -> [0.33, 0.66], tong 0.99).
 const SEED_42_ATTEMPTS = 1;
-const SEED_42_WITNESS = { total: 602, weights: [9, 7, 2] };
+const SEED_42_ORIGINAL = { total: 602, weights: [9, 7, 2] };
+const SEED_42_WITNESS = { total: 1, weights: [1, 2] };
+const SEED_42_SHRINK_STEPS = 10;
 
 describe("chien luoc", () => {
   it("Critic A: 5 input chia het co dinh", () => {
@@ -50,7 +53,45 @@ describe("runSearch (mot lan goi vm)", () => {
 
     const b = runSearch(text("artifact-buggy.js"), harness, fuzzCandidates(SEED), 5000);
     assert.equal(b.attempts, SEED_42_ATTEMPTS);
-    assert.deepEqual(fuzzCandidates(SEED)[b.foundIndex], SEED_42_WITNESS);
+    assert.deepEqual(fuzzCandidates(SEED)[b.foundIndex], SEED_42_ORIGINAL);
+    assert.equal(b.shrunk, undefined, "khong bat shrink thi khong thu gon");
+  });
+
+  it("thu gon: seed 42 tu {602,[9,7,2]} con {1,[1,2]} sau 10 buoc, van lam harness bao sai", () => {
+    const buggy = text("artifact-buggy.js");
+    const r = runSearch(buggy, harness, fuzzCandidates(SEED), 5000, { shrink: { maxSteps: SHRINK_MAX_STEPS } });
+    assert.equal(r.attempts, SEED_42_ATTEMPTS);
+    assert.deepEqual(r.shrunk, SEED_42_WITNESS);
+    assert.equal(r.shrinkSteps, SEED_42_SHRINK_STEPS);
+    assert.equal(runHarness(buggy, harness, r.shrunk!).ok, false);
+    // Nho hon goc o ca total, so phan tu va tung weight.
+    assert.ok(r.shrunk!.total < SEED_42_ORIGINAL.total && r.shrunk!.weights.length < SEED_42_ORIGINAL.weights.length);
+  });
+
+  it("thu gon luon cho ket qua van sai o moi seed va khong vuot gioi han buoc", () => {
+    const buggy = text("artifact-buggy.js");
+    for (const seed of [1, 7, 42, 2026]) {
+      const r = runSearch(buggy, harness, fuzzCandidates(seed), 5000, { shrink: { maxSteps: SHRINK_MAX_STEPS } });
+      assert.ok(r.shrunk && runHarness(buggy, harness, r.shrunk).ok === false, `seed ${seed}`);
+      assert.ok(r.shrinkSteps! >= 1 && r.shrinkSteps! <= SHRINK_MAX_STEPS);
+    }
+  });
+
+  it("gioi han buoc thu gon duoc ton trong va ban thu gon dang do van hop le", () => {
+    // Artifact luon sai: moi ung vien deu thu gon duoc, nen chi gioi han buoc moi dung lai.
+    const alwaysWrong = "export function split() { return []; }";
+    const r = runSearch(alwaysWrong, harness, fuzzCandidates(SEED), 5000, { shrink: { maxSteps: 3 } });
+    assert.equal(r.shrinkSteps, 3);
+    assert.ok(runHarness(alwaysWrong, harness, r.shrunk!).ok === false);
+    const full = runSearch(alwaysWrong, harness, fuzzCandidates(SEED), 5000, { shrink: { maxSteps: SHRINK_MAX_STEPS } });
+    assert.deepEqual(full.shrunk, { total: 1, weights: [1] });
+    assert.ok(full.shrinkSteps! <= SHRINK_MAX_STEPS);
+  });
+
+  it("ban sua: khong tim thay thi khong co gi de thu gon", () => {
+    const r = runSearch(text("artifact-fixed.js"), harness, fuzzCandidates(SEED), 5000, { shrink: { maxSteps: SHRINK_MAX_STEPS } });
+    assert.equal(r.foundIndex, -1);
+    assert.equal(r.shrunk, undefined);
   });
 
   it("ban sua: ca hai khong tim ra loi (2000 ung vien)", () => {
@@ -142,10 +183,20 @@ describe("reviewChallenge", () => {
   it("chua co chain: Critic B tim ra loi, witnessHash gan dia chi critic, khong nop bai", async () => {
     const r = await reviewChallenge(req("buggy"), base());
     assert.equal(r.found, true);
-    assert.deepEqual(r.witness, SEED_42_WITNESS);
+    assert.deepEqual(r.witness, SEED_42_WITNESS); // nop ban DA THU GON
     assert.equal(r.witnessHash, witnessHashOf(CRITIC, witnessToString(SEED_42_WITNESS)));
     assert.equal(r.attempts, SEED_42_ATTEMPTS);
     assert.equal(r.submitTxHash, undefined);
+    // notes ghi attempts va phan vi du goc
+    assert.match(r.notes ?? "", new RegExp(`sau ${SEED_42_ATTEMPTS} lan thu`));
+    assert.ok((r.notes ?? "").includes(witnessToString(SEED_42_ORIGINAL)), r.notes ?? "");
+    assert.ok((r.notes ?? "").includes(witnessToString(SEED_42_WITNESS)), r.notes ?? "");
+    assert.match(r.notes ?? "", new RegExp(`${SEED_42_SHRINK_STEPS} buoc`));
+  });
+
+  it("Critic A (examples) khong thu gon va ghi chu khong nhac phan vi du goc", async () => {
+    const r = await reviewChallenge(req("buggy"), base(examplesStrategy));
+    assert.equal(r.found, false);
   });
 
   it("Critic A tren ban loi va Critic B tren ban sua deu found: false", async () => {
@@ -215,5 +266,6 @@ describe("reviewChallenge", () => {
     assert.equal(r.submitTxHash, "0xabc");
     assert.equal(r.verify, undefined);
     assert.match(r.notes ?? "", /500.*boom/);
+    assert.ok((r.notes ?? "").includes(witnessToString(SEED_42_ORIGINAL)), "notes van ghi phan vi du goc");
   });
 });
