@@ -5,13 +5,14 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title ChallengeMarket
  * @notice Lop 2 (Phan bien): Giu tien thuong tu luc mo phien, nhan phan vi du tu Critic
  *         kem tien coc chong spam, va tra thuong theo chu ky tat dinh cua Verifier.
  */
-contract ChallengeMarket {
+contract ChallengeMarket is ReentrancyGuard {
     using SafeERC20 for IERC20;
     using ECDSA for bytes32;
     using MessageHashUtils for bytes32;
@@ -66,7 +67,7 @@ contract ChallengeMarket {
         bytes32 harnessHash,
         uint256 bounty,
         uint64 window
-    ) external returns (uint256 id) {
+    ) external nonReentrant returns (uint256 id) {
         require(refundTo != address(0), "Invalid refundTo");
         require(payee != address(0), "Invalid payee");
         require(bounty > 0, "Bounty must be positive");
@@ -92,7 +93,7 @@ contract ChallengeMarket {
         emit Opened(id, msg.sender, bounty, deadline);
     }
 
-    function submit(uint256 id, bytes32 witnessHash) external {
+    function submit(uint256 id, bytes32 witnessHash) external nonReentrant {
         Challenge storage c = challenges[id];
         require(c.opener != address(0), "Unknown challenge");
         require(c.status == Status.Open, "Challenge not open");
@@ -116,9 +117,10 @@ contract ChallengeMarket {
         bytes32 witnessHash,
         bool valid,
         bytes calldata verifierSig
-    ) external {
+    ) external nonReentrant {
         Challenge storage c = challenges[id];
-        require(c.status == Status.Open, "Challenge not open");
+        // Phien co the Open hoac Refuted. Phien Cleared khong con bai cho (finalize can pendingCount == 0)
+        // nen bi chan boi dieu kien "No matching submission" duoi day.
         require(submissions[id][critic] == witnessHash && witnessHash != bytes32(0), "No matching submission");
 
         bytes32 payloadHash = keccak256(
@@ -127,14 +129,20 @@ contract ChallengeMarket {
         bytes32 ethSignedHash = payloadHash.toEthSignedMessageHash();
         require(ethSignedHash.recover(verifierSig) == verifier, "Invalid verifier signature");
 
+        // Cap nhat trang thai truoc, chuyen tien sau.
         submissions[id][critic] = bytes32(0);
         pendingCount[id] -= 1;
 
         if (valid) {
-            c.status = Status.Refuted;
-            uint256 payout = c.bounty + stakeAmount;
-            usdc.safeTransfer(critic, payout);
-            emit Refuted(id, critic, payout);
+            if (c.status == Status.Open) {
+                c.status = Status.Refuted;
+                uint256 payout = c.bounty + stakeAmount;
+                usdc.safeTransfer(critic, payout);
+                emit Refuted(id, critic, payout);
+            } else if (stakeAmount > 0) {
+                // Da co nguoi thang truoc: chi hoan coc, khong phat Refuted lan hai.
+                usdc.safeTransfer(critic, stakeAmount);
+            }
         } else {
             // Critic mat coc neu phan vi du khong hop le; chuyen coc ve refundTo
             if (stakeAmount > 0) {
@@ -144,7 +152,7 @@ contract ChallengeMarket {
         }
     }
 
-    function finalize(uint256 id) external {
+    function finalize(uint256 id) external nonReentrant {
         Challenge storage c = challenges[id];
         require(c.opener != address(0), "Unknown challenge");
         require(c.status == Status.Open, "Challenge not open");

@@ -15,6 +15,8 @@ const config: HardhatUserConfig = {
   solidity: {
     version: "0.8.24",
     settings: {
+      // OpenZeppelin 5.6 dung MCOPY (Cancun). Fuji ho tro opcode nay (da kiem tra bang eth_call).
+      evmVersion: "cancun",
       optimizer: {
         enabled: true,
         runs: 200,

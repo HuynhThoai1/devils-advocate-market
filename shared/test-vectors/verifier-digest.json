@@ -1,0 +1,32 @@
+{
+  "description": "Vector co dinh cho digest Verifier ky (muc 2.4). Test Hardhat va test JS cua Verifier (Phase 3) phai cung ra ket qua nay.",
+  "note": "Khoa duoi day la khoa test cong khai (0x..01), KHONG dung that.",
+  "verifierPrivateKey": "0x0000000000000000000000000000000000000000000000000000000000000001",
+  "verifierAddress": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+  "chainId": 43113,
+  "market": "0x1111111111111111111111111111111111111111",
+  "challengeId": 1,
+  "critic": "0x2222222222222222222222222222222222222222",
+  "witness": {
+    "total": 100,
+    "weights": [
+      1,
+      1,
+      1
+    ]
+  },
+  "witnessString": "{\"total\":100,\"weights\":[1,1,1]}",
+  "witnessHash": "0xef30befdd00586bf98ef0eb974fb2472b8c6a7463509cbd918722ba7bb21691f",
+  "cases": [
+    {
+      "valid": true,
+      "digest": "0xc4c5db08ca94215f3de2c968cb6c390457ed30e4d63c17d211260a758b225b0d",
+      "signature": "0x4392b74651113a6c18ef1c9359dbda2e55394f18a7c84403e19d23e04e7d78e17fa960ec2294e6c440a3d1012f89e10adae8daf68cfd05588d7262f51d5dbcb41c"
+    },
+    {
+      "valid": false,
+      "digest": "0x9c1f089ea43d00b2a895fe3c79a18400c5026afb37e8890fa77129d0b3311ad4",
+      "signature": "0x27e8719fea319b4c89e9483db1c0d5ad8080da8ab9f6cb1534dc4ae175ddbfc1211f10c1de16133df0e1cc2d65c4cc79f4b94d705f13c14b81b7b6b48d101a1c1c"
+    }
+  ]
+}
