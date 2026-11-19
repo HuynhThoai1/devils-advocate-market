@@ -293,3 +293,40 @@ Không cắt: `open`, `submit`, `resolve` có chữ ký, `finalize`, Verifier, C
 > Đọc docs/PLAN-lat2.md. Làm Phase 0 theo đúng mục 1 và mục 5, rồi dừng lại báo cáo những gì trong repo khác với kế hoạch. Không làm phase sau khi tôi chưa xác nhận.
 
 3. Sau mỗi phase, đọc báo cáo, chạy lại lệnh kiểm tra trong "Xong khi" nếu cần, rồi gõ "Làm Phase N".
+
+## 8. Điều chỉnh theo repo
+
+Các quyết định dưới đây **thay thế** những chỗ mâu thuẫn trong các mục 1 đến 7. Các phase sau làm theo mục này. Quyết định ngày 19/11/2026, sau Phase 0.
+
+### 8.1 Công cụ và cấu trúc
+
+- Theo repo: **Hardhat + TypeScript**. Sửa `services/verifier` và `services/critics`, **không tạo `services/challenge`**. Không dùng Foundry, `forge`, `anvil`.
+- Test contract viết bằng Hardhat (TypeScript), chạy bằng `npm run contracts:test`. Chạy cục bộ trên mạng `hardhat` hoặc `npx hardhat node`, thay cho anvil.
+- Nhánh làm việc là nhánh hiện tại `feat/challenge-market` (không tạo `feat/lat2-challenge-market`). Vẫn không push lên `main`.
+- Khóa riêng nằm trong `.env` ở **gốc repo**, dùng tên biến có sẵn (`CRITIC_A_PRIVATE_KEY`, `CRITIC_B_PRIVATE_KEY`, `VERIFIER_PRIVATE_KEY`, `BUYER_AGENT_PRIVATE_KEY`). Tạo bằng `npx tsx scripts/gen-wallets.ts` (chỉ tạo khóa còn thiếu, không ghi đè, chỉ in địa chỉ). Không có ví OPENER: **Buyer Agent là bên mở phiên**.
+- `.gitignore` đã chặn `*:Zone.Identifier`.
+
+### 8.2 ChallengeMarket
+
+- Sửa file hiện có `contracts/src/ChallengeMarket.sol`. **Giữ nguyên mọi biến public và chữ ký hàm** (`challenges`, `submissions`, `nextId`, `stakeAmount`, `pendingCount`, `open`, `submit`, `resolve`, `finalize`, `statusOf`) vì `BudgetVault` đang dùng.
+- Sửa `resolve`: sau khi phiên đã `Refuted`, bài hợp lệ thì hoàn `stakeAmount` cho Critic (không phát `Refuted` lần hai), bài không hợp lệ thì tịch thu cọc về `refundTo` (phát `Rejected`). Vẫn xóa bài nộp và giảm `pendingCount` để không phân xử hai lần.
+- Thêm `ReentrancyGuard` (OpenZeppelin v5).
+- **Không** thêm custom error, `getChallenge`, `submissionOf` (bỏ khỏi mục 2.1 và mục 3). Vẫn dùng `require` kèm chuỗi như hiện tại.
+- Mọi thay đổi ABI phải cập nhật `shared/abi/ChallengeMarket.json`.
+
+### 8.3 Witness, harness, artifact
+
+- `witness` giữ dạng **object** như `shared/types.ts`, không đổi thành chuỗi JSON.
+- Gắn `witnessHash` với địa chỉ Critic: `solidityPackedKeccak256(["address","string"], [critic, JSON.stringify(witness)])`. Kết quả kiểm tra lát 3 (Phase 0): buyer-agent **không tự tính lại** `witnessHash`, chỉ đọc từ phản hồi của Critic (`services/buyer-agent/src/index.ts`); chỉ có chuỗi mô tả trong `scripts/mock-events.ts` ghi `keccak256({...})`. Vì vậy được phép đổi cách tính. Báo nhóm trước khi merge.
+- Harness giữ `check(input, splitFn)` (tham số thứ hai là **hàm split**) và các trường trả về hiện có. Chỉ thêm nhánh trả `ok: true` cho input ngoài miền (weights rỗng, tổng weights bằng 0, total không phải số dương). Artifact giữ như repo (`shared/artifacts-sample/`).
+
+### 8.4 Verifier và Critic
+
+- Verifier giữ `node:vm`, **thêm timeout 3 giây**. Thêm đối chiếu `keccak256` của artifact và harness với `artifactHash`, `harnessHash` trên chain, và gọi `resolve` sau khi ký.
+- Critic giữ cấu trúc hiện có (`CRITIC_MODE=A|B`, cổng 4002/4003, seed `CRITIC_B_SEED`).
+- `shared/types.ts`: **chỉ được thêm trường tùy chọn**, không đổi hay xóa trường đã có.
+
+### 8.5 Các chỗ cần nhớ khi làm theo
+
+- Phase 2 và Phase 5 dùng `contracts/scripts/deploy.ts` của Hardhat thay cho script Foundry. `deploy.ts` hiện đọc `BUYER_AGENT_ADDRESS`, `VERIFIER_ADDRESS`, `USDC_FUJI_ADDRESS` từ env và ghi vào `shared/addresses.json` (khóa `contracts.challengeMarket`). Deploy lên Fuji vẫn phải hỏi trước.
+- `DEPLOYER_PRIVATE_KEY` vẫn là placeholder. Cần có khóa deployer có AVAX trước Phase 2.
