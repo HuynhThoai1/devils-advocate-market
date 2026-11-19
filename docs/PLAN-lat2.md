@@ -356,4 +356,4 @@ Các quyết định dưới đây **thay thế** những chỗ mâu thuẫn tro
 
 Số dư USDC (Refuted): Buyer Agent 20,0 → 19,8; Critic B 40,0 → 40,2; Critic A và Verifier không đổi; hợp đồng về 0. Cleared: không ví nào đổi (bounty về lại Buyer Agent).
 
-Các ví Fuji vẫn chưa nộp cho lát 1 và lát 3: gửi địa chỉ ChallengeMarket ở trên, và lát 3 cần đọc `verify` trong phản hồi `/review` thay vì tự gọi lại `/verify` (xem 8.4).
+Việc còn lại với lát 1 và lát 3: gửi cho hai bên địa chỉ ChallengeMarket ở trên; lát 3 cần đọc `verify` trong phản hồi `/review` thay vì tự gọi lại `/verify` (xem 8.4).
