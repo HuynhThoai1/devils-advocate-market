@@ -15,6 +15,8 @@ const config: HardhatUserConfig = {
   solidity: {
     version: "0.8.24",
     settings: {
+      // OpenZeppelin 5.6 dung MCOPY (Cancun). Fuji ho tro opcode nay (da kiem tra bang eth_call).
+      evmVersion: "cancun",
       optimizer: {
         enabled: true,
         runs: 200,
@@ -34,6 +36,20 @@ const config: HardhatUserConfig = {
       chainId: 43113,
       accounts,
     },
+  },
+  // Verify ma nguon tren Routescan (explorer cua Fuji, snowtrace.io). apiKey la gia tri tuy y.
+  etherscan: {
+    apiKey: { avalancheFuji: "verifyContract" },
+    customChains: [
+      {
+        network: "avalancheFuji",
+        chainId: 43113,
+        urls: {
+          apiURL: "https://api.routescan.io/v2/network/testnet/evm/43113/etherscan",
+          browserURL: "https://testnet.snowtrace.io",
+        },
+      },
+    ],
   },
 };
 

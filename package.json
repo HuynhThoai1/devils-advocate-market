@@ -17,6 +17,9 @@
     "dev:critic-a": "npm --workspace=services/critics run dev:a",
     "dev:critic-b": "npm --workspace=services/critics run dev:b",
     "dev:verifier": "npm --workspace=services/verifier run dev",
+    "verifier:test": "npm --workspace=services/verifier run test",
+    "critics:test": "npm --workspace=services/critics run test",
+    "challenge:local": "npx tsx scripts/run-challenge.ts --network local",
     "contracts:test": "npm --workspace=contracts run test",
     "contracts:compile": "npm --workspace=contracts run compile"
   },
