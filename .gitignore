@@ -20,6 +20,7 @@ contracts/typechain-types/
 contracts/out/
 
 # Logs & OS files
+*:Zone.Identifier
 *.log
 npm-debug.log*
 .DS_Store
