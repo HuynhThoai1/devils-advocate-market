@@ -15,6 +15,7 @@ const ENV_PATH = path.join(ROOT, ".env");
 const ENV_EXAMPLE_PATH = path.join(ROOT, ".env.example");
 
 const TARGETS = [
+  { label: "DEPLOYER (deploy contract)", keyVar: "DEPLOYER_PRIVATE_KEY", addressVar: "DEPLOYER_ADDRESS" },
   { label: "BUYER_AGENT (cung la ben mo phien)", keyVar: "BUYER_AGENT_PRIVATE_KEY", addressVar: "BUYER_AGENT_ADDRESS" },
   { label: "CRITIC_A", keyVar: "CRITIC_A_PRIVATE_KEY", addressVar: "CRITIC_A_ADDRESS" },
   { label: "CRITIC_B", keyVar: "CRITIC_B_PRIVATE_KEY", addressVar: "CRITIC_B_ADDRESS" },
