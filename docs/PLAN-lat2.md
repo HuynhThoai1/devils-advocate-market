@@ -336,3 +336,24 @@ Các quyết định dưới đây **thay thế** những chỗ mâu thuẫn tro
 
 - Phase 2 và Phase 5 dùng `contracts/scripts/deploy.ts` của Hardhat thay cho script Foundry. `deploy.ts` hiện đọc `BUYER_AGENT_ADDRESS`, `VERIFIER_ADDRESS`, `USDC_FUJI_ADDRESS` từ env và ghi vào `shared/addresses.json` (khóa `contracts.challengeMarket`). Deploy lên Fuji vẫn phải hỏi trước.
 - `DEPLOYER_PRIVATE_KEY` vẫn là placeholder. Cần có khóa deployer có AVAX trước Phase 2.
+
+### 8.6 Triển khai và chạy thử trên Fuji (20/11/2026)
+
+- **ChallengeMarket:** [`0x204Ab1cF2E4a9bCD57BDf74b3F5F38576a28B03c`](https://testnet.snowtrace.io/address/0x204Ab1cF2E4a9bCD57BDf74b3F5F38576a28B03c#code). Tham số: USDC Fuji `0x5425890298aed601595a70AB815c96711a31Bc65`, verifier `0xA965306Fe7266a160CC28E9f6fd138f1498EeB8B`, `stakeAmount = 20000`. Deploy bằng `contracts/scripts/deploy-challenge-market.ts`, tx [`0xbba712…a6bb`](https://testnet.snowtrace.io/tx/0xbba71214cb2243232ec678e8b509046505063956a72fb163060a119fa911a6bb).
+- **Verify mã nguồn:** thành công ở lần thử thứ 2 trên Routescan (lần 1 treo quá 170 giây không có kết quả). Cấu hình ở `contracts/hardhat.config.ts` (`etherscan.customChains`); lệnh: `npx hardhat verify --network avalancheFuji <địa chỉ> <usdc> <verifier> 20000` chạy trong `contracts/`.
+- **Chạy `run-challenge --network fuji --confirm-fuji --scenario both --refund-to <Buyer Agent>`, một lần, tất cả kiểm tra đạt.** `refundTo` là ví Buyer Agent `0xFA8C282195b845C96D53E3EBD72166f444f170cd` vì BudgetVault chưa deploy. Phản ví dụ Critic B nộp: `{"total":1,"weights":[1,2]}` (thu gọn từ `{602,[9,7,2]}`).
+
+| Kịch bản | Bước | Giao dịch |
+| --- | --- | --- |
+| Refuted (phiên #1, bản lỗi) | Buyer Agent `approve` USDC | [0x5aeef6…5b62](https://testnet.snowtrace.io/tx/0x5aeef64cb281ced277b8f7724ab4aeb9144b3ce45170b00a3e6fc074d7475b62) |
+| | `open` (bounty 0,20 USDC, cửa sổ 30 giây) | [0xd4a930…4ff55](https://testnet.snowtrace.io/tx/0xd4a9300116733d964f9e1033404f41b3f65c177b2afd7c839b0311330094ff55) |
+| | Critic B `approve` cọc 0,02 USDC | [0x9faf23…bc2a](https://testnet.snowtrace.io/tx/0x9faf23b4de479aaf19b7cd910ed4a13847c7ef5491edc3cac6fb901cb991bc2a) |
+| | Critic B `submit` | [0x5db2f6…a4f3](https://testnet.snowtrace.io/tx/0x5db2f61fdef8f5ee5236076d3d3877b21073a10481a3ea7d25d1036b53a6a4f3) |
+| | Verifier `resolve` (valid = true, phiên thành Refuted) | [0xd016f5…a1c8](https://testnet.snowtrace.io/tx/0xd016f5f54e186de60f837d20fff857d5566544b9cf18dfbba9a89259dcc3a1c8) |
+| Cleared (phiên #2, bản sửa) | Buyer Agent `approve` USDC | [0x0aeef8…a51d](https://testnet.snowtrace.io/tx/0x0aeef87efdcc87575d3571563addc3de8aa1cc7a25ce87577c0d3a4347d5a51d) |
+| | `open` | [0xd2e6ec…aa25b](https://testnet.snowtrace.io/tx/0xd2e6ec3a3ffaefa3dfa692c88a7d5c95be999543d03c1d051d07067fdf3aa25b) |
+| | `finalize` sau deadline (phiên thành Cleared) | [0xfa36cc…4c90](https://testnet.snowtrace.io/tx/0xfa36ccdb4cb553cfa8ffd9bb13e2004a035c04106061660aafeed3d0824e4c90) |
+
+Số dư USDC (Refuted): Buyer Agent 20,0 → 19,8; Critic B 40,0 → 40,2; Critic A và Verifier không đổi; hợp đồng về 0. Cleared: không ví nào đổi (bounty về lại Buyer Agent).
+
+Các ví Fuji vẫn chưa nộp cho lát 1 và lát 3: gửi địa chỉ ChallengeMarket ở trên, và lát 3 cần đọc `verify` trong phản hồi `/review` thay vì tự gọi lại `/verify` (xem 8.4).
