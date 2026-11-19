@@ -100,6 +100,8 @@ export interface VerifyResponse {
   actualSum?: number;
   expectedTotal?: number;
   reason?: string;
+  /** Hash giao dich ChallengeMarket.resolve do Verifier gui (da cho 1 xac nhan). */
+  resolveTxHash?: string;
 }
 
 export type OnChainEventType =

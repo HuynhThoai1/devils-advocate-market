@@ -318,11 +318,13 @@ Các quyết định dưới đây **thay thế** những chỗ mâu thuẫn tro
 
 - `witness` giữ dạng **object** như `shared/types.ts`, không đổi thành chuỗi JSON.
 - Gắn `witnessHash` với địa chỉ Critic: `solidityPackedKeccak256(["address","string"], [critic, JSON.stringify(witness)])`. Kết quả kiểm tra lát 3 (Phase 0): buyer-agent **không tự tính lại** `witnessHash`, chỉ đọc từ phản hồi của Critic (`services/buyer-agent/src/index.ts`); chỉ có chuỗi mô tả trong `scripts/mock-events.ts` ghi `keccak256({...})`. Vì vậy được phép đổi cách tính. Báo nhóm trước khi merge.
-- Harness giữ `check(input, splitFn)` (tham số thứ hai là **hàm split**) và các trường trả về hiện có. Chỉ thêm nhánh trả `ok: true` cho input ngoài miền (weights rỗng, tổng weights bằng 0, total không phải số dương). Artifact giữ như repo (`shared/artifacts-sample/`).
+- Harness giữ `check(input, splitFn)` (tham số thứ hai là **hàm split**) và các trường trả về hiện có. Chỉ thêm nhánh trả `ok: true` cho input ngoài miền: `total` hữu hạn, dương, tối đa 2 chữ số thập phân; `weights` là mảng không rỗng các số hữu hạn, không âm, tổng dương (Phase 3 siết thêm "không âm" và "tối đa 2 chữ số thập phân" để Critic B không ăn thưởng trên bản sửa bằng input rác). Artifact giữ như repo (`shared/artifacts-sample/`).
 
 ### 8.4 Verifier và Critic
 
 - Verifier giữ `node:vm`, **thêm timeout 3 giây**. Thêm đối chiếu `keccak256` của artifact và harness với `artifactHash`, `harnessHash` trên chain, và gọi `resolve` sau khi ký.
+- Hash và digest dùng chung nằm ở `shared/challenge-crypto.ts` (`fileHash`, `witnessHashOf`, `verifierDigest`, `signVerdict`); Critic ở Phase 4 import lại, không tự tính. Vector cố định: `shared/test-vectors/verifier-digest.json`.
+- `VerifyResponse` thêm trường tùy chọn `resolveTxHash`. Verifier đọc RPC từ `RPC_URL` (nếu có), nếu không thì `AVALANCHE_FUJI_RPC_URL`; chainId lấy từ RPC, không lấy từ env.
 - Critic giữ cấu trúc hiện có (`CRITIC_MODE=A|B`, cổng 4002/4003, seed `CRITIC_B_SEED`).
 - `shared/types.ts`: **chỉ được thêm trường tùy chọn**, không đổi hay xóa trường đã có.
 
