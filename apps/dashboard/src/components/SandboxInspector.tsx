@@ -42,6 +42,9 @@ export function SandboxInspector({ events }: Props) {
   const refuted = events.some((e) => e.eventType === "Refuted");
   const cleared = events.some((e) => e.eventType === "Cleared");
   const verifierEvent = [...events].reverse().find((e) => e.eventType === "VerifierResult");
+  const counterexampleText = String(
+    verifierEvent?.metadata?.input ?? "{ total: 100, weights: [1, 1, 1] }"
+  );
 
   return (
     <div className="inspector-wrap">
@@ -74,7 +77,7 @@ export function SandboxInspector({ events }: Props) {
           <div className="critic-body">
             {criticBSubmitted ? (
               <span style={{ color: refuted ? "var(--green)" : "var(--amber)" }}>
-                Found <code>{`{ total: 100, weights: [1, 1, 1] }`}</code> →{" "}
+                Found <code>{counterexampleText}</code> →{" "}
                 <strong>{refuted ? "Refuted & Rewarded!" : "Submitted witnessHash"}</strong>
               </span>
             ) : (

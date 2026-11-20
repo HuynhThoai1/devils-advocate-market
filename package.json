@@ -22,7 +22,8 @@
     "critics:test": "npm --workspace=services/critics run test",
     "challenge:local": "npx tsx scripts/run-challenge.ts --network local",
     "contracts:test": "npm --workspace=contracts run test",
-    "contracts:compile": "npm --workspace=contracts run compile"
+    "contracts:compile": "npm --workspace=contracts run compile",
+    "deploy:vault:fuji": "npm --workspace=contracts run deploy:vault:fuji"
   },
   "devDependencies": {
     "dotenv": "^16.4.5",

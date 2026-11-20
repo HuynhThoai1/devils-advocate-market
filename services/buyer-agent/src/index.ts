@@ -1,6 +1,7 @@
 import express, { type Response } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,6 +14,7 @@ import {
   type QuoteResponse,
   type VerifyResponse,
 } from "../../../shared/types.js";
+import { fileHash } from "../../../shared/challenge-crypto.js";
 import {
   evaluatePurchasePolicy,
   extractHiddenTransferCommand,
@@ -40,6 +42,7 @@ const sseClients = new Set<Response>();
 let currentMode: DemoRunMode = DEFAULT_MODE;
 let currentStage: DemoStageId = "idle";
 let isRunningDemo = false;
+let lastError: string | null = null;
 let vaultBalance = 10.0;
 let dailySpent = 0.0;
 let activeChallengeId: number | null = null;
@@ -87,6 +90,7 @@ function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTime
 function resetState(mode?: DemoRunMode) {
   if (mode) currentMode = mode;
   currentStage = "idle";
+  lastError = null;
   vaultBalance = 10.0;
   dailySpent = 0.0;
   activeChallengeId = null;
@@ -120,6 +124,10 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
   const cfg = adapter.getAddresses();
   let quoteA: QuoteResponse;
   let quoteB: QuoteResponse;
+  let challenge1Id = 1;
+  let challenge2Id = 2;
+  let lastResolveTxHash = "";
+  let lastCriticBAddress = cfg.actors.criticB;
 
   const steps: Array<() => Promise<void>> = [
     async () => {
@@ -161,7 +169,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
           amountUsdc: resA.amountUsdc,
           payee: resA.payee,
-          txHash: resA.txHash,
+          txHash: resA.txHash || resA.releaseTxHash,
         });
 
         const resB = await adapter.payWithBudget<QuoteResponse>(mode, `${PAID_APIS_URL}/quotes/vendor-b`, {
@@ -191,9 +199,13 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
           amountUsdc: resB.amountUsdc,
           payee: resB.payee,
-          txHash: resB.txHash,
+          txHash: resB.txHash || resB.releaseTxHash,
         });
-      } catch {
+      } catch (err) {
+        console.error("[BuyerAgent] Quote fetch failed:", err);
+        if (mode === "live") {
+          throw err;
+        }
         quoteA = {
           vendorName: "Vendor A",
           payeeAddress: cfg.actors.vendorA,
@@ -273,6 +285,20 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
     async () => {
       const selected = selectPreferredVendor([quoteA, quoteB]);
       const plan = evaluatePurchasePolicy(selected, cfg.policyDefaults.perTxCapUsdc);
+      const challenge1Window =
+        mode === "live" ? Math.max(plan.windowSeconds, 60) : plan.windowSeconds;
+      const opened1 = await adapter.openChallengeWithBounty(mode, {
+        payee: selected.payeeAddress,
+        amountUsdc: selected.priceUsdc,
+        artifactHash: selected.artifactHash,
+        harnessHash: selected.harnessHash,
+        bountyUsdc: plan.bountyUsdc,
+        windowSeconds: challenge1Window,
+        memo: "bounty-challenge-1",
+        defaultChallengeId: 1,
+      });
+      challenge1Id = opened1.challengeId;
+
       pushEvent({
         stepLabel: "1:00-1:20",
         stageId: "open_challenge_1",
@@ -281,34 +307,35 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         summary: `${plan.reason} Releasing ${plan.bountyUsdc} USDC bounty to ChallengeMarket.`,
         amountUsdc: plan.bountyUsdc,
         payee: cfg.contracts.challengeMarket,
-        txHash: fakeTxHash(),
+        txHash: opened1.releaseTxHash,
       });
       pushEvent({
         stepLabel: "1:00-1:20",
         stageId: "open_challenge_1",
         contract: "ChallengeMarket",
         eventType: "Opened",
-        summary: "Challenge #1 Opened for Vendor A (v1) — 30s challenge window, 0.20 USDC bounty locked.",
+        summary: `Challenge #${challenge1Id} Opened for Vendor A (v1) — ${challenge1Window}s challenge window, ${plan.bountyUsdc} USDC bounty locked.`,
         amountUsdc: plan.bountyUsdc,
-        challengeId: 1,
-        txHash: fakeTxHash(),
+        challengeId: challenge1Id,
+        txHash: opened1.openTxHash,
         metadata: {
           artifactHash: selected.artifactHash,
           harnessHash: selected.harnessHash,
-          windowSeconds: 30,
+          windowSeconds: challenge1Window,
         },
       });
     },
     async () => {
-      let criticBRes: CriticReviewResponse | null = null;
+      let criticATxHash = "";
       try {
-        await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_A_URL}/review`, {
+        const caRes = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_A_URL}/review`, {
           method: "POST",
           payeeAddress: cfg.actors.criticA,
-          body: { challengeId: 1, artifactUrl: quoteA.artifactUrl, harnessUrl: quoteA.harnessUrl },
+          body: { challengeId: challenge1Id, artifactUrl: quoteA.artifactUrl, harnessUrl: quoteA.harnessUrl },
         });
-      } catch {
-        // Standalone fallback
+        criticATxHash = caRes.txHash || caRes.releaseTxHash;
+      } catch (err) {
+        console.error("[BuyerAgent] Critic A review failed:", err);
       }
       pushEvent({
         stepLabel: "1:20-1:35",
@@ -318,23 +345,39 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         summary: "Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: false }.",
         amountUsdc: "0.01",
         payee: cfg.actors.criticA,
-        challengeId: 1,
-        txHash: fakeTxHash(),
+        challengeId: challenge1Id,
+        txHash: criticATxHash || (mode === "live" ? undefined : fakeTxHash()),
       });
 
+      let criticBRes: CriticReviewResponse | null = null;
+      let cbPayTxHash = "";
       try {
         const cb = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_B_URL}/review`, {
           method: "POST",
           payeeAddress: cfg.actors.criticB,
-          body: { challengeId: 1, artifactUrl: quoteA.artifactUrl, harnessUrl: quoteA.harnessUrl },
+          body: { challengeId: challenge1Id, artifactUrl: quoteA.artifactUrl, harnessUrl: quoteA.harnessUrl },
         });
+        if (cb.blocked) {
+          throw new Error(`BudgetVault blocked Critic B review payment (reason=${cb.blockedReason})`);
+        }
         criticBRes = cb.data;
-      } catch {
-        // Standalone fallback
+        cbPayTxHash = cb.txHash || cb.releaseTxHash;
+      } catch (err) {
+        console.error("[BuyerAgent] Critic B review failed:", err);
+        if (mode === "live") {
+          throw err;
+        }
+      }
+
+      if (mode === "live" && !criticBRes?.found) {
+        throw new Error(
+          `Critic B did not find counterexample in live mode (${criticBRes?.notes || criticBRes?.reason || "unknown"})`
+        );
       }
 
       const witness = criticBRes?.witness || { total: 100, weights: [1, 1, 1] };
       const witnessHash = criticBRes?.witnessHash || "0x" + "cc".repeat(32);
+      lastCriticBAddress = criticBRes?.criticAddress || cfg.actors.criticB;
 
       pushEvent({
         stepLabel: "1:35-1:50",
@@ -343,42 +386,52 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         eventType: "Submitted",
         summary: "Critic B (seed=42) paid 0.01 USDC via x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
         amountUsdc: "0.02",
-        payee: cfg.actors.criticB,
-        challengeId: 1,
-        txHash: fakeTxHash(),
+        payee: lastCriticBAddress,
+        challengeId: challenge1Id,
+        txHash: criticBRes?.submitTxHash || cbPayTxHash || fakeTxHash(),
         metadata: { witnessHash, witness },
       });
 
-      let verifyData: VerifyResponse | null = null;
-      try {
-        const vr = await fetch(`${VERIFIER_URL}/verify`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            challengeId: 1,
-            critic: cfg.actors.criticB,
-            witness,
-            artifactUrl: quoteA.artifactUrl,
-            harnessUrl: quoteA.harnessUrl,
-          }),
-        });
-        if (vr.ok) verifyData = (await vr.json()) as VerifyResponse;
-      } catch {
-        // Standalone fallback
+      let verifyData: VerifyResponse | null = criticBRes?.verify ?? null;
+      if (!verifyData) {
+        try {
+          const vr = await fetch(`${VERIFIER_URL}/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              challengeId: challenge1Id,
+              critic: lastCriticBAddress,
+              witness,
+              artifactUrl: quoteA.artifactUrl,
+              harnessUrl: quoteA.harnessUrl,
+            }),
+          });
+          if (vr.ok) verifyData = (await vr.json()) as VerifyResponse;
+        } catch {
+          // Standalone fallback
+        }
       }
+
+      lastResolveTxHash = verifyData?.resolveTxHash || "";
+      const actualOutput = verifyData?.actualOutput || [33.33, 33.33, 33.33];
+      const actualSum = verifyData?.actualSum ?? 99.99;
+      const expectedTotal = verifyData?.expectedTotal ?? witness.total;
+      const inputText = criticBRes?.witness
+        ? JSON.stringify(witness)
+        : "{ total: 100, weights: [1, 1, 1] }";
+      const sumMismatch = `${actualSum.toFixed(2)} != ${expectedTotal.toFixed(2)}`;
 
       pushEvent({
         stepLabel: "1:50-1:55",
         stageId: "critics_verify",
         contract: "Verifier",
         eventType: "VerifierResult",
-        summary:
-          "Verifier deterministic sandbox: split(100, [1, 1, 1]) -> [33.33, 33.33, 33.33] -> Sum 99.99 != 100.00!",
-        challengeId: 1,
+        summary: `Verifier deterministic sandbox: split(${witness.total}, ${JSON.stringify(witness.weights)}) -> ${JSON.stringify(actualOutput)} -> Sum ${sumMismatch}!`,
+        challengeId: challenge1Id,
         metadata: {
-          input: "{ total: 100, weights: [1, 1, 1] }",
-          output: JSON.stringify(verifyData?.actualOutput || [33.33, 33.33, 33.33]),
-          sum: `${verifyData?.actualSum ?? 99.99} != 100.00`,
+          input: inputText,
+          output: JSON.stringify(actualOutput),
+          sum: sumMismatch,
           verdict: "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)",
           signature: verifyData?.signature || "0xverifier_sig_demo",
         },
@@ -390,59 +443,93 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "refuted_saved",
         contract: "ChallengeMarket",
         eventType: "Refuted",
-        summary:
-          "Challenge #1 -> REFUTED! Critic B rewarded 0.22 USDC (0.20 bounty + 0.02 stake). 2.00 USDC stays safe in BudgetVault.",
+        summary: `Challenge #${challenge1Id} -> REFUTED! Critic B rewarded 0.22 USDC (0.20 bounty + 0.02 stake). 2.00 USDC stays safe in BudgetVault.`,
         amountUsdc: "0.22",
-        payee: cfg.actors.criticB,
-        challengeId: 1,
-        txHash: fakeTxHash(),
+        payee: lastCriticBAddress,
+        challengeId: challenge1Id,
+        txHash: lastResolveTxHash || fakeTxHash(),
       });
     },
     async () => {
+      const selected = selectPreferredVendor([quoteA, quoteB]);
+      const plan = evaluatePurchasePolicy(selected, cfg.policyDefaults.perTxCapUsdc);
+      let fixedArtifactHash = fileHash(
+        fs.readFileSync(path.resolve(__dirname, "../../../shared/artifacts-sample/artifact-fixed.js"))
+      );
+      let patchedHarnessHash = selected.harnessHash;
+      try {
+        const fixedQuoteRes = await adapter.payWithBudget<QuoteResponse>(
+          mode,
+          `${PAID_APIS_URL}/quotes/vendor-a?fixed=true`,
+          {
+            payeeAddress: selected.payeeAddress,
+            memo: "quote-vendor-a-fixed",
+          }
+        );
+        if (!fixedQuoteRes.blocked && fixedQuoteRes.data?.artifactHash) {
+          fixedArtifactHash = fixedQuoteRes.data.artifactHash;
+          patchedHarnessHash = fixedQuoteRes.data.harnessHash || patchedHarnessHash;
+        }
+      } catch (err) {
+        console.error("[BuyerAgent] Patched quote fetch failed (using local hash):", err);
+      }
+
+      const opened2 = await adapter.openChallengeWithBounty(mode, {
+        payee: selected.payeeAddress,
+        amountUsdc: selected.priceUsdc,
+        artifactHash: fixedArtifactHash,
+        harnessHash: patchedHarnessHash,
+        bountyUsdc: plan.bountyUsdc,
+        windowSeconds: plan.windowSeconds,
+        memo: "bounty-challenge-2",
+        defaultChallengeId: 2,
+      });
+      challenge2Id = opened2.challengeId;
+
       pushEvent({
         stepLabel: "2:10-2:20",
         stageId: "patched_cleared",
         contract: "BudgetVault",
         eventType: "Released",
-        summary: "Releasing 0.20 USDC bounty to ChallengeMarket for Vendor A patched v2.",
-        amountUsdc: "0.20",
+        summary: `Releasing ${plan.bountyUsdc} USDC bounty to ChallengeMarket for Vendor A patched v2.`,
+        amountUsdc: plan.bountyUsdc,
         payee: cfg.contracts.challengeMarket,
-        txHash: fakeTxHash(),
+        txHash: opened2.releaseTxHash,
       });
       pushEvent({
         stepLabel: "2:10-2:20",
         stageId: "patched_cleared",
         contract: "ChallengeMarket",
         eventType: "Opened",
-        summary:
-          "Vendor A submitted patched v2 (remainder compensation). Challenge #2 Opened (30s window, 0.20 USDC bounty).",
-        amountUsdc: "0.20",
-        challengeId: 2,
-        txHash: fakeTxHash(),
+        summary: `Vendor A submitted patched v2 (remainder compensation). Challenge #${challenge2Id} Opened (${plan.windowSeconds}s window, ${plan.bountyUsdc} USDC bounty).`,
+        amountUsdc: plan.bountyUsdc,
+        challengeId: challenge2Id,
+        txHash: opened2.openTxHash,
       });
     },
     async () => {
+      const settled = await adapter.finalizeAndExecuteLarge(mode, challenge2Id);
+
       pushEvent({
         stepLabel: "2:20-2:30",
         stageId: "patched_cleared",
         contract: "ChallengeMarket",
         eventType: "Cleared",
-        summary:
-          "30s challenge window expired with zero valid counterexamples! Challenge #2 -> CLEARED, bounty refunded to BudgetVault.",
+        summary: `30s challenge window expired with zero valid counterexamples! Challenge #${challenge2Id} -> CLEARED, bounty refunded to BudgetVault.`,
         amountUsdc: "0.20",
-        challengeId: 2,
-        txHash: fakeTxHash(),
+        challengeId: challenge2Id,
+        txHash: settled.clearedTxHash,
       });
       pushEvent({
         stepLabel: "2:30-2:35",
         stageId: "explorer_recap",
         contract: "BudgetVault",
         eventType: "LargeExecuted",
-        summary: "BudgetVault.executeLarge(2) settled: Released 2.00 USDC directly to Vendor A!",
+        summary: `BudgetVault.executeLarge(${challenge2Id}) settled: Released 2.00 USDC directly to Vendor A!`,
         amountUsdc: "2.00",
         payee: cfg.actors.vendorA,
-        challengeId: 2,
-        txHash: fakeTxHash(),
+        challengeId: challenge2Id,
+        txHash: settled.largeTxHash,
       });
     }
   );
@@ -457,14 +544,14 @@ async function runScenario(mode: DemoRunMode, tier: 1 | 2, fast: boolean) {
   const stepDelay = fast ? 350 : 1300;
 
   try {
-    if (mode === "live" && adapter.isLiveReady()) {
-      adapter.attachEventListeners((ev) => pushEvent(ev));
-    }
     const steps = buildScenarioSteps(mode, tier);
     for (const step of steps) {
       await step();
       await sleep(stepDelay);
     }
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : String(err);
+    console.error("[BuyerAgent] runScenario failed:", err);
   } finally {
     isRunningDemo = false;
   }
@@ -477,6 +564,7 @@ app.get("/health", (_req, res) => {
     mode: currentMode,
     liveReady: adapter.isLiveReady(),
     isRunningDemo,
+    lastError,
     eventCount: eventHistory.length,
     port: PORT,
   });

@@ -6,6 +6,7 @@ import {
   JsonRpcProvider,
   Wallet,
   formatUnits,
+  getAddress,
   id as keccakId,
   parseUnits,
   type TransactionReceipt,
@@ -69,6 +70,16 @@ export function loadAddressesConfig(): AddressesConfig {
       budgetVault: process.env.BUDGET_VAULT_ADDRESS || raw.contracts.budgetVault,
       challengeMarket: process.env.CHALLENGE_MARKET_ADDRESS || raw.contracts.challengeMarket,
     },
+    actors: {
+      ...raw.actors,
+      owner: process.env.DEPLOYER_ADDRESS || raw.actors.owner,
+      buyerAgent: process.env.BUYER_AGENT_ADDRESS || raw.actors.buyerAgent,
+      vendorA: process.env.VENDOR_A_ADDRESS || raw.actors.vendorA,
+      vendorB: process.env.VENDOR_B_ADDRESS || raw.actors.vendorB,
+      criticA: process.env.CRITIC_A_ADDRESS || raw.actors.criticA,
+      criticB: process.env.CRITIC_B_ADDRESS || raw.actors.criticB,
+      verifier: process.env.VERIFIER_ADDRESS || raw.actors.verifier,
+    },
   };
 }
 
@@ -77,6 +88,10 @@ export function fakeTxHash(): string {
     "0x" +
     Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("")
   );
+}
+
+function normalizeAddress(addr: string): string {
+  return getAddress(addr.toLowerCase());
 }
 
 const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
@@ -120,7 +135,9 @@ export class ChainAdapter {
     }
 
     if (!this.provider) {
-      this.provider = new JsonRpcProvider(process.env.AVALANCHE_FUJI_RPC_URL || cfg.rpcUrl);
+      this.provider = new JsonRpcProvider(process.env.AVALANCHE_FUJI_RPC_URL || cfg.rpcUrl, undefined, {
+        cacheTimeout: -1,
+      });
       this.wallet = new Wallet(pk, this.provider);
     }
     if (!this.vaultContract) {
@@ -328,7 +345,7 @@ export class ChainAdapter {
           "exact"
         );
 
-        const payTo = requirement.payTo;
+        const payTo = normalizeAddress(requirement.payTo);
         const amountRaw = BigInt(requirement.maxAmountRequired);
         const amountUsdc = formatUnits(amountRaw, 6);
 
@@ -406,9 +423,10 @@ export class ChainAdapter {
       }
 
       // Endpoint did not return 402 (e.g. non-x402 endpoint in hybrid setup)
+      const payeeNormalized = normalizeAddress(options.payeeAddress);
       const amountRaw = parseUnits(url.includes("/review") ? "0.01" : "0.002", 6);
       const tx = await vault.release(
-        options.payeeAddress,
+        payeeNormalized,
         amountRaw,
         keccakId(options.memo || url)
       );
@@ -449,7 +467,7 @@ export class ChainAdapter {
     if (mode === "live" && this.isVaultLiveReady()) {
       const { vault } = this.ensureVaultContract();
       const tx = await vault.release(
-        rogueAddress,
+        normalizeAddress(rogueAddress),
         parseUnits(amountUsdc, 6),
         keccakId("prompt-injection")
       );
@@ -466,6 +484,127 @@ export class ChainAdapter {
       blocked: true,
       reasonCode: BlockedReason.PAYEE_NOT_ALLOWED,
       txHash: fakeTxHash(),
+    };
+  }
+
+  public async openChallengeWithBounty(
+    mode: DemoRunMode,
+    params: {
+      payee: string;
+      amountUsdc: string;
+      artifactHash: string;
+      harnessHash: string;
+      bountyUsdc: string;
+      windowSeconds: number;
+      memo: string;
+      defaultChallengeId: number;
+    }
+  ): Promise<{ releaseTxHash: string; openTxHash: string; challengeId: number }> {
+    if (mode === "live" && this.isLiveReady()) {
+      const { cfg, wallet, vault, market } = this.ensureLiveContracts();
+      const bountyRaw = parseUnits(params.bountyUsdc, 6);
+
+      const releaseTx = await vault.release(
+        normalizeAddress(cfg.contracts.challengeMarket),
+        bountyRaw,
+        keccakId(params.memo)
+      );
+      const releaseRec = (await releaseTx.wait()) as TransactionReceipt | null;
+      const releaseOutcome = this.parseReleaseReceipt(vault, releaseRec);
+      if (releaseOutcome.blocked) {
+        throw new Error(`BudgetVault.release blocked bounty (reason=${releaseOutcome.reasonCode})`);
+      }
+
+      const marketAddr = normalizeAddress(cfg.contracts.challengeMarket);
+      const usdc = new Contract(
+        cfg.usdc,
+        [
+          "function approve(address spender, uint256 amount) returns (bool)",
+          "function allowance(address owner, address spender) view returns (uint256)",
+        ],
+        wallet
+      );
+      const allowance: bigint = await usdc.allowance(wallet.address, marketAddr);
+      if (allowance < bountyRaw) {
+        await (await usdc.approve(marketAddr, bountyRaw)).wait(1);
+      }
+
+      const nextId = Number(await market.nextId());
+      const openTx = await market.open(
+        normalizeAddress(cfg.contracts.budgetVault),
+        normalizeAddress(params.payee),
+        parseUnits(params.amountUsdc, 6),
+        params.artifactHash,
+        params.harnessHash,
+        bountyRaw,
+        params.windowSeconds
+      );
+      const openRec = (await openTx.wait()) as TransactionReceipt | null;
+      let challengeId = nextId;
+      if (openRec) {
+        for (const log of openRec.logs) {
+          try {
+            const parsed = market.interface.parseLog({
+              topics: [...log.topics],
+              data: log.data,
+            });
+            if (parsed?.name === "Opened") {
+              challengeId = Number(parsed.args.id);
+              break;
+            }
+          } catch {
+            // ignore unrelated logs
+          }
+        }
+      }
+
+      return {
+        releaseTxHash: releaseRec?.hash || releaseTx.hash,
+        openTxHash: openRec?.hash || openTx.hash,
+        challengeId,
+      };
+    }
+
+    return {
+      releaseTxHash: fakeTxHash(),
+      openTxHash: fakeTxHash(),
+      challengeId: params.defaultChallengeId,
+    };
+  }
+
+  public async finalizeAndExecuteLarge(
+    mode: DemoRunMode,
+    challengeId: number
+  ): Promise<{ clearedTxHash: string; largeTxHash: string }> {
+    if (mode === "live" && this.isLiveReady()) {
+      const { provider, vault, market } = this.ensureLiveContracts();
+      const ch = await market.challenges(BigInt(challengeId));
+      const deadline = Number(ch.deadline);
+
+      const waitStarted = Date.now();
+      while (Date.now() - waitStarted < 75_000) {
+        const latestBlock = await provider.getBlock("latest");
+        if (latestBlock && latestBlock.timestamp >= deadline + 1) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+
+      const finTx = await market.finalize(BigInt(challengeId));
+      const finRec = (await finTx.wait()) as TransactionReceipt | null;
+
+      const execTx = await vault.executeLarge(BigInt(challengeId));
+      const execRec = (await execTx.wait()) as TransactionReceipt | null;
+
+      return {
+        clearedTxHash: finRec?.hash || finTx.hash,
+        largeTxHash: execRec?.hash || execTx.hash,
+      };
+    }
+
+    return {
+      clearedTxHash: fakeTxHash(),
+      largeTxHash: fakeTxHash(),
     };
   }
 }

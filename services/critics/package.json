@@ -8,7 +8,7 @@
     "dev:b": "CRITIC_MODE=B tsx watch src/index.ts",
     "start:a": "CRITIC_MODE=A tsx src/index.ts",
     "start:b": "CRITIC_MODE=B tsx src/index.ts",
-    "test": "tsx --test --test-reporter=spec test/*.test.ts",
+    "test": "tsx --test --test-reporter=spec test/critics.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

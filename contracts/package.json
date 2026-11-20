@@ -6,7 +6,8 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "deploy:fuji": "hardhat run scripts/deploy.ts --network avalancheFuji",
-    "deploy:market:fuji": "hardhat run scripts/deploy-challenge-market.ts --network avalancheFuji"
+    "deploy:market:fuji": "hardhat run scripts/deploy-challenge-market.ts --network avalancheFuji",
+    "deploy:vault:fuji": "hardhat run scripts/deploy-budget-vault.ts --network avalancheFuji"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
