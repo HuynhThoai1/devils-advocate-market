@@ -138,6 +138,20 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           payeeAddress: cfg.actors.vendorA,
           memo: "quote-vendor-a",
         });
+        if (resA.blocked) {
+          pushEvent({
+            stepLabel: "0:20-0:32",
+            stageId: "buy_quotes",
+            contract: "BudgetVault",
+            eventType: "Blocked",
+            summary: `BudgetVault blocked Vendor A quote payment (reason=${resA.blockedReason}).`,
+            amountUsdc: resA.amountUsdc,
+            payee: resA.payee,
+            reasonCode: resA.blockedReason,
+            txHash: resA.releaseTxHash,
+          });
+          return;
+        }
         quoteA = resA.data;
         pushEvent({
           stepLabel: "0:20-0:32",
@@ -145,8 +159,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           contract: "BudgetVault",
           eventType: "Released",
           summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
-          amountUsdc: "0.002",
-          payee: cfg.actors.vendorA,
+          amountUsdc: resA.amountUsdc,
+          payee: resA.payee,
           txHash: resA.txHash,
         });
 
@@ -154,6 +168,20 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           payeeAddress: cfg.actors.vendorB,
           memo: "quote-vendor-b",
         });
+        if (resB.blocked) {
+          pushEvent({
+            stepLabel: "0:32-0:45",
+            stageId: "buy_quotes",
+            contract: "BudgetVault",
+            eventType: "Blocked",
+            summary: `BudgetVault blocked Vendor B quote payment (reason=${resB.blockedReason}).`,
+            amountUsdc: resB.amountUsdc,
+            payee: resB.payee,
+            reasonCode: resB.blockedReason,
+            txHash: resB.releaseTxHash,
+          });
+          return;
+        }
         quoteB = resB.data;
         pushEvent({
           stepLabel: "0:32-0:45",
@@ -161,8 +189,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           contract: "BudgetVault",
           eventType: "Released",
           summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
-          amountUsdc: "0.002",
-          payee: cfg.actors.vendorB,
+          amountUsdc: resB.amountUsdc,
+          payee: resB.payee,
           txHash: resB.txHash,
         });
       } catch {

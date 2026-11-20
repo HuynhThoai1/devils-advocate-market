@@ -11,6 +11,7 @@
   "scripts": {
     "demo": "npx tsx scripts/run-demo.ts",
     "demo:mock": "npx tsx scripts/mock-events.ts",
+    "test:lat1": "npx tsx scripts/test-lat1-fuji.ts",
     "dev:dashboard": "npm --workspace=apps/dashboard run dev",
     "dev:agent": "npm --workspace=services/buyer-agent run dev",
     "dev:paid-apis": "npm --workspace=services/paid-apis run dev",

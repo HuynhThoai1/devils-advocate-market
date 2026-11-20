@@ -5,8 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { keccak256, toUtf8Bytes } from "ethers";
-// Lat 1: Khi bat che do x402 that tren Fuji, import va bat middleware duoi day:
-// import { paymentMiddleware } from "x402-express";
+import { paymentMiddleware } from "x402-express";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
@@ -31,12 +30,27 @@ const buggyHash = keccak256(toUtf8Bytes(buggyCode));
 const fixedHash = keccak256(toUtf8Bytes(fixedCode));
 const harnessHash = keccak256(toUtf8Bytes(harnessCode));
 
-// Lat 1 TODO (Ngay T2 16/11): Bat x402-express paymentMiddleware khi DEMO_MODE === "live"
-// app.use(paymentMiddleware(
-//   process.env.VENDOR_A_ADDRESS || addresses.actors.vendorA,
-//   { "GET /quotes/*": { price: "$0.002", network: "avalanche-fuji" } },
-//   { url: process.env.FACILITATOR_URL || "https://facilitator.payai.network" }
-// ));
+// Lat 1: Bat x402-express paymentMiddleware khi DEMO_MODE === "live"
+if (DEMO_MODE === "live") {
+  const payTo = (process.env.VENDOR_A_ADDRESS || addresses.actors.vendorA) as `0x${string}`;
+  const facilitatorUrl = (process.env.FACILITATOR_URL ||
+    "https://facilitator.payai.network") as `${string}://${string}`;
+  app.use(
+    paymentMiddleware(
+      payTo,
+      {
+        "GET /quotes/*": {
+          price: "$0.002",
+          network: "avalanche-fuji",
+          config: {
+            description: "Pay-As-You-Browse vendor quote data (x402 on Avalanche Fuji)",
+          },
+        },
+      },
+      { url: facilitatorUrl }
+    )
+  );
+}
 
 app.get("/health", (_req, res) => {
   res.json({ service: "paid-apis", status: "ok", mode: DEMO_MODE, port: PORT });

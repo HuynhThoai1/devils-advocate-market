@@ -146,4 +146,37 @@ describe("Devil's Advocate Market Contracts", function () {
 
     await expect(vault.executeLarge(1)).to.be.revertedWith("Already executed");
   });
+
+  it("6. BudgetVault chan dailyCap (reason 4), unauthorized agent (reason 5), va cho phep owner withdraw", async () => {
+    const { usdc, vault, owner, agent, vendorA, rogue } = await deployFixture();
+    const memo = ethers.id("cap-test");
+
+    // Unauthorized caller -> reason 5
+    await expect(vault.connect(rogue).release(vendorA.address, USDC("0.10"), memo))
+      .to.emit(vault, "Blocked")
+      .withArgs(vendorA.address, USDC("0.10"), 5);
+
+    // Spend 4 x 0.25 USDC = 1.00 USDC (hits dailyCap = 1.00)
+    for (let i = 0; i < 4; i++) {
+      await expect(vault.connect(agent).release(vendorA.address, USDC("0.25"), memo))
+        .to.emit(vault, "Released")
+        .withArgs(vendorA.address, USDC("0.25"), memo);
+    }
+
+    // 5th spend exceeds dailyCap -> reason 4
+    await expect(vault.connect(agent).release(vendorA.address, USDC("0.01"), memo))
+      .to.emit(vault, "Blocked")
+      .withArgs(vendorA.address, USDC("0.01"), 4);
+
+    // Next day resets dailySpent
+    await time.increase(24 * 60 * 60 + 1);
+    await expect(vault.connect(agent).release(vendorA.address, USDC("0.01"), memo))
+      .to.emit(vault, "Released")
+      .withArgs(vendorA.address, USDC("0.01"), memo);
+
+    // Owner withdraw
+    const ownerBefore = await usdc.balanceOf(owner.address);
+    await vault.connect(owner).withdraw(USDC("1.00"));
+    expect((await usdc.balanceOf(owner.address)) - ownerBefore).to.equal(USDC("1.00"));
+  });
 });
