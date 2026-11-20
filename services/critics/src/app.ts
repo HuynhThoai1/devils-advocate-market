@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Contract, JsonRpcProvider, Wallet, ZeroAddress } from "ethers";
+import { paymentMiddleware } from "x402-express";
 import type { CriticReviewRequest } from "../../../shared/types.js";
 import { HttpError } from "../../verifier/src/http-error.js";
 import { allowedHostsFrom } from "../../verifier/src/vendor.js";
@@ -74,10 +75,24 @@ app.use(express.json());
 
 // ---- Cho gan x402 (lat 1) -------------------------------------------------------------------
 // Lat 1 gan phi 0.01 USDC cho POST /review o day, TRUOC khi khai bao route /review ben duoi.
-// Chua cai x402 trong lat 2: bat X402_ENABLED=true luc nay chi in canh bao.
 if (process.env.X402_ENABLED === "true") {
-  // TODO (lat 1): app.use(paymentMiddleware(<payTo = criticAddress>, { "POST /review": { price: "$0.01", network: "avalanche-fuji" } }, { url: FACILITATOR_URL }));
-  console.warn("[Critic] X402_ENABLED=true nhung chua gan middleware x402 (viec cua lat 1); /review dang MIEN PHI.");
+  const facilitatorUrl = (process.env.FACILITATOR_URL ||
+    "https://facilitator.payai.network") as `${string}://${string}`;
+  app.use(
+    paymentMiddleware(
+      criticAddress as `0x${string}`,
+      {
+        "POST /review": {
+          price: "$0.01",
+          network: "avalanche-fuji",
+          config: {
+            description: "Critic /review inspection fee (x402 on Avalanche Fuji)",
+          },
+        },
+      },
+      { url: facilitatorUrl }
+    )
+  );
 }
 // ---------------------------------------------------------------------------------------------
 
