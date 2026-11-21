@@ -549,6 +549,7 @@ body {
 .tag-Opened { color: var(--amber); }
 .tag-Submitted { color: var(--purple); }
 .tag-Refuted { color: var(--red); }
+.tag-Rejected { color: var(--amber); }
 .tag-Cleared { color: var(--green); }
 .tag-LargeExecuted { color: var(--green); background: rgba(34, 197, 94, 0.18); }
 .tag-AgentThought { color: var(--muted); }

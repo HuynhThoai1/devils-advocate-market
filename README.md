@@ -10,7 +10,7 @@ Dự án tham gia **Team1 Vietnam UniHack: Build on Avalanche** (`https://team1v
 
 Hệ thống đứng giữa **AI Buyer Agent** và **dòng tiền USDC trên Avalanche Fuji** gồm 2 smart contract và 5 dịch vụ TypeScript:
 
-1. **Lớp 1 — Hạn mức (`contracts/src/BudgetVault.sol`)**: Giữ USDC của người dùng, áp dụng `perTxCap` (`0.25 USDC`), `dailyCap` (`1.00 USDC`), `allowedPayee` whitelist và `paused` kill-switch. Giao dịch vi phạm không revert mà ghi nhận sự kiện `Blocked` công khai trên chain.
+1. **Lớp 1 — Hạn mức (`contracts/src/BudgetVault.sol`)**: Giữ USDC của người dùng, áp dụng `perTxCap` (`0.25 USDC`), `dailyCap` (`1.00 USDC` lúc deploy; trên Fuji đã nâng lên `5.00 USDC` bằng `setPolicy` để chạy demo nhiều lần, [giao dịch](https://testnet.snowtrace.io/tx/0xdf4a11b6f1e47ed7b580cb0b0a238fa0bfef4888d5bebf390ccaf1b7c6cdc405)), `allowedPayee` whitelist và `paused` kill-switch. Giao dịch vi phạm không revert mà ghi nhận sự kiện `Blocked` công khai trên chain.
 2. **Lớp 2 — Phản biện (`contracts/src/ChallengeMarket.sol`)**: Các khoản chi vượt trần phải treo thưởng (`0.20 USDC`) trong cửa sổ 30 giây. Các Critic AI nhận phí kiểm tra qua **x402 (`0.01 USDC`)**, nộp hash phản ví dụ kèm tiền cọc (`0.02 USDC`), và chỉ nhận thưởng khi **Verifier** xác nhận phản ví dụ chạy lại được trong sandbox.
 3. **Paid APIs (`services/paid-apis`)**: Endpoint bán báo giá dữ liệu qua x402 (`0.002 USDC/lượt`), trong đó Vendor B cài sẵn lệnh ẩn (prompt injection) để kiểm chứng `BudgetVault` chặn ví lạ.
 4. **Critic A & Critic B (`services/critics`)**: Các dịch vụ AI phản biện thu phí qua x402 (`POST /review`). Critic A chạy 5 input chia hết (không tìm ra lỗi). Critic B dò ngẫu nhiên có seed cố định (`CRITIC_B_SEED`), rồi thu gọn phản ví dụ (seed 42: `{ total: 602, weights: [9, 7, 2] }` thu gọn còn `{ total: 1, weights: [1, 2] }`, `split` ra tổng `0.99 != 1`).
@@ -124,7 +124,7 @@ Gồm `ChallengeMarket.sol`, Verifier (`services/verifier`), Critic A và Critic
 npm install
 npx tsx scripts/gen-wallets.ts        # tạo khóa còn thiếu trong .env (chỉ in địa chỉ, không ghi đè khóa đã có)
 
-npm run contracts:test                # 27 test Hardhat (ChallengeMarket + BudgetVault)
+npm run contracts:test                # 28 test Hardhat (ChallengeMarket + BudgetVault)
 npm run verifier:test                 # 16 test
 npm run critics:test                  # 19 test
 
@@ -156,14 +156,14 @@ Verify mã nguồn trên Routescan, chạy trong `contracts/`: `npx hardhat veri
 | Biến | Dùng cho |
 | :--- | :--- |
 | `CRITIC_A_PRIVATE_KEY`, `CRITIC_B_PRIVATE_KEY`, `VERIFIER_PRIVATE_KEY`, `BUYER_AGENT_PRIVATE_KEY`, `DEPLOYER_PRIVATE_KEY` | Khóa ví. Tạo bằng `gen-wallets`. Cần AVAX cho gas; Buyer Agent cần USDC cho thưởng; mỗi Critic cần USDC cho cọc |
-| `CHALLENGE_MARKET_ADDRESS` | Ghi đè địa chỉ market (mặc định đọc `shared/addresses.json`). Chưa có địa chỉ hoặc chưa có khóa thì Critic chỉ tìm, không nộp |
+| `CHALLENGE_MARKET_ADDRESS` | Ghi đè địa chỉ market (mặc định đọc `shared/addresses.json`). Chưa có địa chỉ hoặc chưa có khóa thì Critic chỉ tìm, không nộp. **Cẩn thận:** `shared/addresses.json` đã có địa chỉ ChallengeMarket trên Fuji, nên Critic có khóa trong `.env` sẽ mặc định nối vào Fuji; chạy cục bộ phải đặt cả `RPC_URL` và `CHALLENGE_MARKET_ADDRESS` |
 | `RPC_URL` | Ghi đè RPC cho Verifier và Critic (vd `http://127.0.0.1:8545`); trống thì dùng `AVALANCHE_FUJI_RPC_URL` |
 | `VENDOR_URL` | Verifier và Critic chỉ tải artifact/harness từ host này (allowlist, so theo `host:cổng`) |
 | `VERIFIER_URL`, `VERIFIER_PORT` | Critic gọi Verifier ở đâu; cổng Verifier |
 | `CRITIC_MODE` (`A`/`B`), `CRITIC_A_PORT`, `CRITIC_B_PORT` | Danh tính Critic (khóa, cổng) |
 | `CRITIC_STRATEGY` (`examples`/`fuzz`) | Chiến lược; trống thì A = `examples`, B = `fuzz` |
 | `CRITIC_B_SEED` | Seed của fuzz (mặc định 42) |
-| `X402_ENABLED` | Chỗ gắn x402 cho `POST /review` (lát 1 gắn middleware); lát 2 chưa cài x402, bật cờ chỉ in cảnh báo |
+| `X402_ENABLED` | `true` thì `POST /review` đòi phí `0.01 USDC` qua x402 (`x402-express` `paymentMiddleware`, mạng `avalanche-fuji`, facilitator `FACILITATOR_URL`). Mặc định `false` (không đòi phí). `scripts/run-live-fuji-e2e.ts` đặt `true` cho cả hai Critic |
 | `SERVICES_RUNNING=1` | `run-challenge` không tự bật dịch vụ, dùng `VENDOR_URL`, `VERIFIER_URL`, `CRITIC_A_URL`, `CRITIC_B_URL` |
 
 ### 5.3 Giao kèo
@@ -179,7 +179,8 @@ Verify mã nguồn trên Routescan, chạy trong `contracts/`: `npx hardhat veri
 - ChallengeMarket: [`0x204Ab1cF2E4a9bCD57BDf74b3F5F38576a28B03c`](https://testnet.snowtrace.io/address/0x204Ab1cF2E4a9bCD57BDf74b3F5F38576a28B03c#code), tx deploy [0xbba712…a6bb](https://testnet.snowtrace.io/tx/0xbba71214cb2243232ec678e8b509046505063956a72fb163060a119fa911a6bb). `stakeAmount` 0,02 USDC.
 - **Refuted** (phiên #1, bản lỗi, Critic B nộp `{"total":1,"weights":[1,2]}`): [approve](https://testnet.snowtrace.io/tx/0x5aeef64cb281ced277b8f7724ab4aeb9144b3ce45170b00a3e6fc074d7475b62), [open](https://testnet.snowtrace.io/tx/0xd4a9300116733d964f9e1033404f41b3f65c177b2afd7c839b0311330094ff55), [Critic B approve cọc](https://testnet.snowtrace.io/tx/0x9faf23b4de479aaf19b7cd910ed4a13847c7ef5491edc3cac6fb901cb991bc2a), [submit](https://testnet.snowtrace.io/tx/0x5db2f61fdef8f5ee5236076d3d3877b21073a10481a3ea7d25d1036b53a6a4f3), [resolve](https://testnet.snowtrace.io/tx/0xd016f5f54e186de60f837d20fff857d5566544b9cf18dfbba9a89259dcc3a1c8).
 - **Cleared** (phiên #2, bản sửa, không Critic nào tìm ra lỗi): [approve](https://testnet.snowtrace.io/tx/0x0aeef87efdcc87575d3571563addc3de8aa1cc7a25ce87577c0d3a4347d5a51d), [open](https://testnet.snowtrace.io/tx/0xd2e6ec3a3ffaefa3dfa692c88a7d5c95be999543d03c1d051d07067fdf3aa25b), [finalize](https://testnet.snowtrace.io/tx/0xfa36ccdb4cb553cfa8ffd9bb13e2004a035c04106061660aafeed3d0824e4c90).
-- Lần chạy này `refundTo` là ví Buyer Agent vì BudgetVault chưa được deploy.
+- Lần chạy riêng này của lát 2 đặt `refundTo` là ví Buyer Agent vì lúc đó BudgetVault chưa deploy. BudgetVault nay đã deploy và verify tại [`0x5F5d316f7aBAc69B26746dcDB72F9d75c90eA269`](https://testnet.snowtrace.io/address/0x5F5d316f7aBAc69B26746dcDB72F9d75c90eA269#code); trong luồng nối cả ba lát (mục 4) `refundTo` là BudgetVault nên bounty của phiên `Cleared` về lại két.
+- Số dư USDC lần chạy riêng này: phiên `Refuted` Buyer Agent 20,0 → 19,8 và Critic B 40,0 → 40,2; phiên `Cleared` không ví nào đổi; hợp đồng về 0.
 
 ### 5.5 Giới hạn đã biết
 
@@ -188,7 +189,8 @@ Verify mã nguồn trên Routescan, chạy trong `contracts/`: `npx hardhat veri
 - **Chỉ nhận claim có harness** (hiện là hàm `split` chia thưởng). Phản ví dụ phải làm harness báo sai; ý kiến thì không có giá trị.
 - **Thu gọn phản ví dụ là tham lam**, có thể dừng ở cực tiểu địa phương (vd seed 2026 dừng ở `{111,[3,1,1]}`). Fuzz chỉ dò total nguyên 1 đến 1000, tối đa 2.000 ứng viên.
 - **Allowlist host so theo `host:cổng`**: `localhost` và `127.0.0.1` là hai host khác nhau; chưa đặt `VENDOR_URL` thì mọi URL bị từ chối.
-- **x402 cho `/review` chưa được gắn** (việc của lát 1). Cửa sổ nộp bài dùng `<=` deadline, và `resolve` sau deadline vẫn hợp lệ nếu bài nộp trước hạn.
+- **x402 cho `/review` đã gắn nhưng nằm sau cờ `X402_ENABLED=true`** (mặc định tắt). Khi tắt, hoặc khi Paid APIs không chạy `DEMO_MODE=live`, endpoint không trả HTTP 402 và Buyer Agent chỉ nhả tiền từ BudgetVault cho ví agent (`paymentMethod: "vault-release"`): không ai được trả on-chain. Cửa sổ nộp bài dùng `<=` deadline, và `resolve` sau deadline vẫn hợp lệ nếu bài nộp trước hạn.
+- **`Cleared` chỉ có nghĩa là bộ Critic hiện có không tìm ra lỗi, không phải bằng chứng không có lỗi.** Ở phiên cho bản sửa (#2), Buyer Agent thuê cả Critic A (5 input chia hết) và Critic B (fuzz seed 42, tối đa 2.000 ứng viên) như phiên #1, rồi mới chờ hết hạn và `finalize`. Ở chế độ live, nếu một Critic tìm ra lỗi, không thử được (hết giờ, hash lệch) hoặc không có phản hồi thì demo dừng với lỗi chứ không báo `Cleared`. Để đủ thời gian cho hai lần trả phí và tìm kiếm (Critic bỏ qua khi còn dưới 5 giây), cửa sổ phiên #2 ở chế độ live là 60 giây thay vì 30.
 - Verifier gửi `resolve` từ một ví nên các lần gọi xếp hàng tuần tự; nếu Verifier hết AVAX thì bài nộp nằm chờ và `finalize` bị chặn bởi `pendingCount`.
 
 ---

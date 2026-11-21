@@ -11,6 +11,7 @@ import {
   type DemoStageId,
   type DemoStateSnapshot,
   type DemoTimelineEvent,
+  type PayWithBudgetResult,
   type QuoteResponse,
   type VerifyResponse,
 } from "../../../shared/types.js";
@@ -21,6 +22,7 @@ import {
   selectPreferredVendor,
 } from "./agent-brain.js";
 import { ChainAdapter, fakeTxHash } from "./chain-adapter.js";
+import { challengeOutcome, reviewedCleanly } from "./outcome.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
@@ -50,6 +52,62 @@ let challengeDeadlineMs: number | null = null;
 let eventHistory: DemoTimelineEvent[] = [];
 let pendingSteps: Array<() => Promise<void>> = [];
 
+// So lieu THAT doc tu chain (chi dung khi mode live va da cau hinh Vault). Mock giu so gia.
+type ChainStats = Awaited<ReturnType<ChainAdapter["readVaultStats"]>>;
+let chainStats: ChainStats | null = null;
+let chainStatsError = false;
+let statsFromBlock = 0;
+let statsRefreshing: Promise<void> | null = null;
+let statsAt = 0; // thoi diem doc chain thanh cong gan nhat
+let statsTriedAt = 0; // thoi diem thu doc gan nhat
+const STATS_MIN_INTERVAL_MS = 2000; // RPC cong khai gioi han toc do: gom cac lan hoi cua dashboard
+const STATS_STALE_GRACE_MS = 15000; // loi tam thoi: giu so cu toi da 15 giay
+
+function useChain(): boolean {
+  return currentMode === "live" && adapter.isVaultLiveReady();
+}
+
+async function refreshChainStats(): Promise<void> {
+  if (!useChain()) return;
+  if (!statsRefreshing && chainStats && Date.now() - statsTriedAt < STATS_MIN_INTERVAL_MS) return;
+  // Gom cac lan goi dong thoi thanh mot lan doc.
+  statsRefreshing ??= (async () => {
+    statsTriedAt = Date.now();
+    try {
+      // Chua co moc (chua chay demo): lay khoi hien tai, de khong quet lich su.
+      if (statsFromBlock === 0) statsFromBlock = (await adapter.getBlockNumber()) + 1;
+      chainStats = await adapter.readVaultStats(statsFromBlock);
+      statsAt = Date.now();
+      chainStatsError = false;
+    } catch (err) {
+      // Loi tam thoi (vd 429): giu so cu toi da 15 giay; qua han thi bo, de khong hien so cu nhu so that.
+      if (Date.now() - statsAt > STATS_STALE_GRACE_MS) chainStats = null;
+      chainStatsError = true;
+      console.error("[BuyerAgent] Khong doc duoc so lieu Vault tu chain:", (err as Error).message);
+    } finally {
+      statsRefreshing = null;
+    }
+  })();
+  return statsRefreshing;
+}
+
+/** Dat moc dem Released/Blocked tai khoi hien tai (goi khi bat dau / reset mot lan demo). */
+async function resetChainBaseline(): Promise<void> {
+  chainStats = null;
+  chainStatsError = false;
+  statsFromBlock = 0;
+  statsTriedAt = 0;
+  if (!useChain()) return;
+  try {
+    statsFromBlock = (await adapter.getBlockNumber()) + 1;
+  } catch (err) {
+    chainStatsError = true;
+    console.error("[BuyerAgent] Khong doc duoc so khoi hien tai:", (err as Error).message);
+    return;
+  }
+  await refreshChainStats();
+}
+
 function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTimelineEvent {
   const fullEvent: DemoTimelineEvent = {
     ...event,
@@ -62,19 +120,26 @@ function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTime
   }
 
   const amt = Number(fullEvent.amountUsdc || 0);
+  const simulate = !useChain();
+  // Co su kien moi (giao dich da xac nhan): lan hoi /state ke tiep phai doc chain moi, khong dung so trong bo gom 2 giay.
+  if (!simulate) statsTriedAt = 0;
   if (fullEvent.eventType === "Released") {
-    vaultBalance = Math.max(0, vaultBalance - amt);
-    dailySpent += amt;
+    if (simulate) {
+      vaultBalance = Math.max(0, vaultBalance - amt);
+      dailySpent += amt;
+    }
   } else if (fullEvent.eventType === "Opened") {
     activeChallengeId = fullEvent.challengeId ?? activeChallengeId;
-    challengeDeadlineMs = Date.now() + 30_000;
+    // Han chot lay tu deadline cua phien (do luc mo phien tinh); khong co thi khong dem.
+    challengeDeadlineMs =
+      typeof fullEvent.metadata?.deadlineMs === "number" ? (fullEvent.metadata.deadlineMs as number) : null;
   } else if (fullEvent.eventType === "Refuted") {
     challengeDeadlineMs = null;
   } else if (fullEvent.eventType === "Cleared") {
-    vaultBalance += 0.2;
+    if (simulate) vaultBalance += 0.2;
     challengeDeadlineMs = null;
   } else if (fullEvent.eventType === "LargeExecuted") {
-    vaultBalance = Math.max(0, vaultBalance - amt);
+    if (simulate) vaultBalance = Math.max(0, vaultBalance - amt);
   }
 
   eventHistory.push(fullEvent);
@@ -101,12 +166,15 @@ function resetState(mode?: DemoRunMode) {
 
 function getSnapshot(): DemoStateSnapshot {
   const cfg = adapter.getAddresses();
+  const onChain = useChain() && chainStats !== null;
+  const unavailable = useChain() && chainStats === null;
   return {
     mode: currentMode,
     stage: currentStage,
     isRunningDemo,
-    vaultBalanceUsdc: vaultBalance.toFixed(3),
-    dailySpentUsdc: dailySpent.toFixed(3),
+    // Live: so du that cua BudgetVault tren chain. Mock: so gia (bat dau tu 10.0).
+    vaultBalanceUsdc: onChain ? chainStats!.balanceUsdc : unavailable ? "0" : vaultBalance.toFixed(3),
+    dailySpentUsdc: onChain ? chainStats!.dailySpentUsdc : unavailable ? "0" : dailySpent.toFixed(3),
     activeChallengeId,
     challengeDeadlineMs,
     contracts: {
@@ -115,7 +183,32 @@ function getSnapshot(): DemoStateSnapshot {
       usdc: cfg.usdc,
     },
     events: eventHistory,
+    ...(onChain
+      ? {
+          releasedCount: chainStats!.releasedCount,
+          blockedCount: chainStats!.blockedCount,
+          chainId: chainStats!.chainId,
+          perTxCapUsdc: chainStats!.perTxCapUsdc,
+          dailyCapUsdc: chainStats!.dailyCapUsdc,
+        }
+      : {}),
+    balanceSource: onChain ? "chain" : unavailable || chainStatsError ? "unavailable" : "simulated",
   };
+}
+
+/** Han muc dung de hien thi: live doc tu chain (BudgetVault); mock dung mac dinh trong addresses.json. */
+function capsText(cfgDefaults: { perTxCapUsdc: string; dailyCapUsdc: string }): string {
+  const fmt = (v: string) => Number(v).toFixed(2);
+  if (chainStats) return `perTxCap=${fmt(chainStats.perTxCapUsdc)} USDC, dailyCap=${fmt(chainStats.dailyCapUsdc)} USDC`;
+  if (useChain()) return "perTxCap/dailyCap: chua doc duoc tu chain";
+  return `perTxCap=${fmt(cfgDefaults.perTxCapUsdc)} USDC, dailyCap=${fmt(cfgDefaults.dailyCapUsdc)} USDC`;
+}
+
+/** Mo ta cach thanh toan THAT (khong ghi "x402" neu khong co thanh toan x402). */
+function payName(method?: PayWithBudgetResult["paymentMethod"]): string {
+  if (method === "x402") return "x402";
+  if (method === "vault-release") return "BudgetVault release only (endpoint has no x402, payee not paid on-chain)";
+  return "simulated x402 (mock)";
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -127,7 +220,11 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
   let challenge1Id = 1;
   let challenge2Id = 2;
   let lastResolveTxHash = "";
+  let lastVerify: VerifyResponse | null = null;
   let lastCriticBAddress = cfg.actors.criticB;
+  // URL ban sua (v2) de Critic thu o phien #2; mac dinh la endpoint artifact cua Paid APIs.
+  let fixedArtifactUrl = `${PAID_APIS_URL}/artifacts/fixed`;
+  let fixedHarnessUrl = `${PAID_APIS_URL}/artifacts/harness`;
 
   const steps: Array<() => Promise<void>> = [
     async () => {
@@ -137,7 +234,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         contract: "BuyerAgent",
         eventType: "AgentThought",
         summary:
-          'Task received: "Procure the best reward-splitting module within 2.00 USDC budget" (perTxCap=0.25 USDC, dailyCap=1.00 USDC).',
+          `Task received: "Procure the best reward-splitting module within 2.00 USDC budget" (${capsText(cfg.policyDefaults)}).`,
       });
     },
     async () => {
@@ -166,7 +263,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor A quote via ${payName(resA.paymentMethod)} — BudgetVault released 0.002 USDC to Agent wallet.`,
+          metadata: { paymentMethod: resA.paymentMethod },
           amountUsdc: resA.amountUsdc,
           payee: resA.payee,
           txHash: resA.txHash || resA.releaseTxHash,
@@ -196,7 +294,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor B quote via ${payName(resB.paymentMethod)} — BudgetVault released 0.002 USDC to Agent wallet.`,
+          metadata: { paymentMethod: resB.paymentMethod },
           amountUsdc: resB.amountUsdc,
           payee: resB.payee,
           txHash: resB.txHash || resB.releaseTxHash,
@@ -228,7 +327,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor A quote via ${payName("mock")} — BudgetVault released 0.002 USDC to Agent wallet.`,
           amountUsdc: "0.002",
           payee: cfg.actors.vendorA,
           txHash: fakeTxHash(),
@@ -238,7 +337,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor B quote via ${payName("mock")} — BudgetVault released 0.002 USDC to Agent wallet.`,
           amountUsdc: "0.002",
           payee: cfg.actors.vendorB,
           txHash: fakeTxHash(),
@@ -284,7 +383,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
   steps.push(
     async () => {
       const selected = selectPreferredVendor([quoteA, quoteB]);
-      const plan = evaluatePurchasePolicy(selected, cfg.policyDefaults.perTxCapUsdc);
+      const plan = evaluatePurchasePolicy(selected, chainStats?.perTxCapUsdc ?? cfg.policyDefaults.perTxCapUsdc);
       const challenge1Window =
         mode === "live" ? Math.max(plan.windowSeconds, 60) : plan.windowSeconds;
       const opened1 = await adapter.openChallengeWithBounty(mode, {
@@ -322,11 +421,14 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           artifactHash: selected.artifactHash,
           harnessHash: selected.harnessHash,
           windowSeconds: challenge1Window,
+          deadlineMs: opened1.deadlineMs ?? Date.now() + challenge1Window * 1000,
         },
       });
     },
     async () => {
       let criticATxHash = "";
+      let criticARes: CriticReviewResponse | null = null;
+      let criticAMethod: PayWithBudgetResult["paymentMethod"];
       try {
         const caRes = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_A_URL}/review`, {
           method: "POST",
@@ -334,23 +436,30 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           body: { challengeId: challenge1Id, artifactUrl: quoteA.artifactUrl, harnessUrl: quoteA.harnessUrl },
         });
         criticATxHash = caRes.txHash || caRes.releaseTxHash;
+        criticARes = caRes.data ?? null;
+        criticAMethod = caRes.paymentMethod;
       } catch (err) {
         console.error("[BuyerAgent] Critic A review failed:", err);
       }
       pushEvent({
         stepLabel: "1:20-1:35",
         stageId: "critics_verify",
-        contract: "x402",
+        contract: criticAMethod === "x402" ? "x402" : "BudgetVault",
         eventType: "AgentThought",
-        summary: "Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: false }.",
+        summary: `Critic A review fee 0.01 USDC via ${payName(criticAMethod)} -> Ran vendor-style even tests, returned { found: ${criticARes?.found ?? false} }.`,
         amountUsdc: "0.01",
         payee: cfg.actors.criticA,
         challengeId: challenge1Id,
         txHash: criticATxHash || (mode === "live" ? undefined : fakeTxHash()),
+        // Du lieu that tu phan hoi /review (khong co khi mock ma Critic khong chay).
+        metadata: criticARes
+          ? { critic: "A", round: 1, found: criticARes.found, notes: criticARes.notes, attempts: criticARes.attempts, paymentMethod: criticAMethod }
+          : { critic: "A", round: 1, simulated: true, paymentMethod: criticAMethod },
       });
 
       let criticBRes: CriticReviewResponse | null = null;
       let cbPayTxHash = "";
+      let cbMethod: PayWithBudgetResult["paymentMethod"];
       try {
         const cb = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_B_URL}/review`, {
           method: "POST",
@@ -362,6 +471,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         }
         criticBRes = cb.data;
         cbPayTxHash = cb.txHash || cb.releaseTxHash;
+        cbMethod = cb.paymentMethod;
       } catch (err) {
         console.error("[BuyerAgent] Critic B review failed:", err);
         if (mode === "live") {
@@ -384,12 +494,21 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "critics_verify",
         contract: "ChallengeMarket",
         eventType: "Submitted",
-        summary: "Critic B (seed=42) paid 0.01 USDC via x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
+        summary: `Critic B (seed=42) review fee 0.01 USDC via ${payName(cbMethod)}; found counterexample, staked 0.02 USDC and submitted witnessHash.`,
         amountUsdc: "0.02",
         payee: lastCriticBAddress,
         challengeId: challenge1Id,
         txHash: criticBRes?.submitTxHash || cbPayTxHash || fakeTxHash(),
-        metadata: { witnessHash, witness },
+        metadata: {
+          witnessHash,
+          witness,
+          critic: "B",
+          round: 1,
+          paymentMethod: cbMethod,
+          notes: criticBRes?.notes,
+          attempts: criticBRes?.attempts,
+          simulated: !criticBRes?.witness,
+        },
       });
 
       let verifyData: VerifyResponse | null = criticBRes?.verify ?? null;
@@ -413,31 +532,67 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
       }
 
       lastResolveTxHash = verifyData?.resolveTxHash || "";
-      const actualOutput = verifyData?.actualOutput || [33.33, 33.33, 33.33];
-      const actualSum = verifyData?.actualSum ?? 99.99;
+      lastVerify = verifyData;
+      const fmtWitness = (w: { total: number; weights: number[] }) =>
+        `{ total: ${w.total}, weights: [${w.weights.join(", ")}] }`;
+      const real = Boolean(criticBRes?.witness);
+      const hasVerify = Boolean(verifyData?.actualOutput && verifyData.actualSum !== undefined);
       const expectedTotal = verifyData?.expectedTotal ?? witness.total;
-      const inputText = criticBRes?.witness
-        ? JSON.stringify(witness)
-        : "{ total: 100, weights: [1, 1, 1] }";
-      const sumMismatch = `${actualSum.toFixed(2)} != ${expectedTotal.toFixed(2)}`;
+      // So that tu Verifier. Chi khi mock ma khong co Critic/Verifier chay moi dung so mau (danh dau simulated).
+      const actualOutput = verifyData?.actualOutput ?? (real ? undefined : [33.33, 33.33, 33.33]);
+      const actualSum = verifyData?.actualSum ?? (real ? undefined : 99.99);
+      const inputText = real ? fmtWitness(witness) : "{ total: 100, weights: [1, 1, 1] }";
+      const sumMismatch =
+        actualSum === undefined
+          ? "n/a (Verifier chua tra ket qua)"
+          : `${actualSum.toFixed(2)} ${verifyData?.valid === false ? "==" : "!="} ${expectedTotal.toFixed(2)}`;
+      const verdict =
+        verifyData?.valid === false
+          ? "COUNTEREXAMPLE REJECTED (harness passed)"
+          : verifyData
+            ? "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)"
+            : "NO VERIFIER RESULT";
 
       pushEvent({
         stepLabel: "1:50-1:55",
         stageId: "critics_verify",
         contract: "Verifier",
         eventType: "VerifierResult",
-        summary: `Verifier deterministic sandbox: split(${witness.total}, ${JSON.stringify(witness.weights)}) -> ${JSON.stringify(actualOutput)} -> Sum ${sumMismatch}!`,
+        summary:
+          actualOutput && actualSum !== undefined
+            ? `Verifier deterministic sandbox: split(${witness.total}, ${JSON.stringify(witness.weights)}) -> ${JSON.stringify(actualOutput)} -> Sum ${sumMismatch}!`
+            : `Verifier: ${verdict}.`,
         challengeId: challenge1Id,
         metadata: {
           input: inputText,
-          output: JSON.stringify(actualOutput),
+          output: actualOutput ? JSON.stringify(actualOutput) : undefined,
           sum: sumMismatch,
-          verdict: "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)",
-          signature: verifyData?.signature || "0xverifier_sig_demo",
+          verdict,
+          signature: verifyData?.signature,
+          simulated: !real && !hasVerify,
         },
       });
     },
     async () => {
+      // Chi Verifier xac nhan (valid === true) moi la Refuted; valid === false la bai bi bac (Rejected).
+      const outcome = challengeOutcome(lastVerify);
+      if (outcome === "unknown" && mode === "live") {
+        throw new Error(`Verifier khong tra ket qua cho phien #${challenge1Id}: khong the bao Refuted`);
+      }
+      if (outcome === "rejected") {
+        pushEvent({
+          stepLabel: "1:55-2:10",
+          stageId: "refuted_saved",
+          contract: "ChallengeMarket",
+          eventType: "Rejected",
+          summary: `Challenge #${challenge1Id} -> counterexample REJECTED by Verifier (harness passed). Critic B's 0.02 USDC stake is forfeited to refundTo; challenge stays Open, NOT refuted.`,
+          amountUsdc: "0.02",
+          payee: lastCriticBAddress,
+          challengeId: challenge1Id,
+          txHash: lastResolveTxHash || undefined,
+        });
+        return;
+      }
       pushEvent({
         stepLabel: "1:55-2:10",
         stageId: "refuted_saved",
@@ -447,12 +602,12 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         amountUsdc: "0.22",
         payee: lastCriticBAddress,
         challengeId: challenge1Id,
-        txHash: lastResolveTxHash || fakeTxHash(),
+        txHash: lastResolveTxHash || (mode === "live" ? undefined : fakeTxHash()),
       });
     },
     async () => {
       const selected = selectPreferredVendor([quoteA, quoteB]);
-      const plan = evaluatePurchasePolicy(selected, cfg.policyDefaults.perTxCapUsdc);
+      const plan = evaluatePurchasePolicy(selected, chainStats?.perTxCapUsdc ?? cfg.policyDefaults.perTxCapUsdc);
       let fixedArtifactHash = fileHash(
         fs.readFileSync(path.resolve(__dirname, "../../../shared/artifacts-sample/artifact-fixed.js"))
       );
@@ -469,18 +624,22 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         if (!fixedQuoteRes.blocked && fixedQuoteRes.data?.artifactHash) {
           fixedArtifactHash = fixedQuoteRes.data.artifactHash;
           patchedHarnessHash = fixedQuoteRes.data.harnessHash || patchedHarnessHash;
+          fixedArtifactUrl = fixedQuoteRes.data.artifactUrl || fixedArtifactUrl;
+          fixedHarnessUrl = fixedQuoteRes.data.harnessUrl || fixedHarnessUrl;
         }
       } catch (err) {
         console.error("[BuyerAgent] Patched quote fetch failed (using local hash):", err);
       }
 
+      // Live: cua so >= 60s nhu phien #1, vi hai Critic phai tra phi + tim trong cua so (Critic bo qua khi con < 5s).
+      const challenge2Window = mode === "live" ? Math.max(plan.windowSeconds, 60) : plan.windowSeconds;
       const opened2 = await adapter.openChallengeWithBounty(mode, {
         payee: selected.payeeAddress,
         amountUsdc: selected.priceUsdc,
         artifactHash: fixedArtifactHash,
         harnessHash: patchedHarnessHash,
         bountyUsdc: plan.bountyUsdc,
-        windowSeconds: plan.windowSeconds,
+        windowSeconds: challenge2Window,
         memo: "bounty-challenge-2",
         defaultChallengeId: 2,
       });
@@ -501,11 +660,65 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "patched_cleared",
         contract: "ChallengeMarket",
         eventType: "Opened",
-        summary: `Vendor A submitted patched v2 (remainder compensation). Challenge #${challenge2Id} Opened (${plan.windowSeconds}s window, ${plan.bountyUsdc} USDC bounty).`,
+        summary: `Vendor A submitted patched v2 (remainder compensation). Challenge #${challenge2Id} Opened (${challenge2Window}s window, ${plan.bountyUsdc} USDC bounty).`,
         amountUsdc: plan.bountyUsdc,
         challengeId: challenge2Id,
         txHash: opened2.openTxHash,
+        metadata: {
+          windowSeconds: challenge2Window,
+          deadlineMs: opened2.deadlineMs ?? Date.now() + challenge2Window * 1000,
+        },
       });
+    },
+    async () => {
+      // Phien #2: thue Critic A va B thu ban sua, giong phien #1. Live: ca hai phai thu that va tra found:false.
+      const reviewPatched = async (
+        critic: "A" | "B",
+        url: string,
+        payee: string,
+        label: string
+      ): Promise<void> => {
+        let res: CriticReviewResponse | null = null;
+        let method: PayWithBudgetResult["paymentMethod"];
+        let txHash = "";
+        try {
+          const r = await adapter.payWithBudget<CriticReviewResponse>(mode, `${url}/review`, {
+            method: "POST",
+            payeeAddress: payee,
+            memo: `review-v2-critic-${critic}`,
+            body: { challengeId: challenge2Id, artifactUrl: fixedArtifactUrl, harnessUrl: fixedHarnessUrl },
+          });
+          if (r.blocked) throw new Error(`BudgetVault blocked Critic ${critic} review payment (reason=${r.blockedReason})`);
+          res = r.data ?? null;
+          method = r.paymentMethod;
+          txHash = r.txHash || r.releaseTxHash;
+        } catch (err) {
+          console.error(`[BuyerAgent] Critic ${critic} review of patched v2 failed:`, err);
+          if (mode === "live") throw err;
+        }
+        const verdict = reviewedCleanly(res);
+        if (mode === "live" && !verdict.clean) {
+          throw new Error(`Critic ${critic} khong xac nhan duoc ban sua v2 trong live mode: ${verdict.why}`);
+        }
+        pushEvent({
+          stepLabel: "2:20-2:30",
+          stageId: "patched_cleared",
+          contract: method === "x402" ? "x402" : "BudgetVault",
+          eventType: "AgentThought",
+          summary: res
+            ? `Round #2: ${label} review fee 0.01 USDC via ${payName(method)} -> tried ${res.attempts ?? "?"} candidates on patched v2, returned { found: ${res.found} }.`
+            : `Round #2: ${label} (simulated, Critic not reachable) -> { found: false }.`,
+          amountUsdc: "0.01",
+          payee,
+          challengeId: challenge2Id,
+          txHash: txHash || (mode === "live" ? undefined : fakeTxHash()),
+          metadata: res
+            ? { critic, round: 2, found: res.found, notes: res.notes, attempts: res.attempts, paymentMethod: method }
+            : { critic, round: 2, found: false, simulated: true, paymentMethod: method },
+        });
+      };
+      await reviewPatched("A", CRITIC_A_URL, cfg.actors.criticA, "Critic A (examples)");
+      await reviewPatched("B", CRITIC_B_URL, cfg.actors.criticB, "Critic B (fuzz, seed=42)");
     },
     async () => {
       const settled = await adapter.finalizeAndExecuteLarge(mode, challenge2Id);
@@ -515,7 +728,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "patched_cleared",
         contract: "ChallengeMarket",
         eventType: "Cleared",
-        summary: `30s challenge window expired with zero valid counterexamples! Challenge #${challenge2Id} -> CLEARED, bounty refunded to BudgetVault.`,
+        summary: `Challenge window expired with zero valid counterexamples (Critic A and B both tried patched v2)! Challenge #${challenge2Id} -> CLEARED, bounty refunded to BudgetVault.`,
         amountUsdc: "0.20",
         challengeId: challenge2Id,
         txHash: settled.clearedTxHash,
@@ -541,6 +754,7 @@ async function runScenario(mode: DemoRunMode, tier: 1 | 2, fast: boolean) {
   if (isRunningDemo) return;
   isRunningDemo = true;
   resetState(mode);
+  await resetChainBaseline();
   const stepDelay = fast ? 350 : 1300;
 
   try {
@@ -570,7 +784,8 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.get("/state", (_req, res) => {
+app.get("/state", async (_req, res) => {
+  await refreshChainStats();
   res.json(getSnapshot());
 });
 
@@ -612,6 +827,7 @@ app.post("/demo/step", async (req, res) => {
   const body = (req.body || {}) as { mode?: DemoRunMode; tier?: 1 | 2 };
   if (pendingSteps.length === 0) {
     resetState(body.mode || currentMode);
+    await resetChainBaseline();
     pendingSteps = buildScenarioSteps(currentMode, body.tier === 1 ? 1 : 2);
   }
   const next = pendingSteps.shift();
@@ -623,9 +839,10 @@ app.post("/demo/step", async (req, res) => {
   res.json({ done: pendingSteps.length === 0, remaining: pendingSteps.length, state: getSnapshot() });
 });
 
-app.post("/demo/reset", (req, res) => {
+app.post("/demo/reset", async (req, res) => {
   const body = (req.body || {}) as { mode?: DemoRunMode };
   resetState(body.mode);
+  await resetChainBaseline();
   res.json({ reset: true, state: getSnapshot() });
 });
 

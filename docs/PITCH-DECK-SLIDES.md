@@ -34,7 +34,7 @@
 
 ### Slide Content (English)
 - **Layer 1 — `BudgetVault.sol` (Hard Spending Policy):**
-  - Holds user USDC; enforces `perTxCap` (`0.25 USDC`), `dailyCap` (`1.00 USDC`), `allowedPayee` whitelist, and emergency `paused` switch.
+  - Holds user USDC; enforces `perTxCap` (`0.25 USDC`), `dailyCap` (`1.00 USDC` at deploy, raised to `5.00 USDC` on Fuji via `setPolicy` for repeated demo runs), `allowedPayee` whitelist, and emergency `paused` switch.
   - Emits immutable `Blocked` events on-chain even when the AI model is tricked.
 - **Layer 2 — `ChallengeMarket.sol` (Adversarial Verification):**
   - Any spend above `perTxCap` locks a `0.20 USDC` bounty for a `30s` challenge window with a pre-committed `harnessHash`.

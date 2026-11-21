@@ -175,6 +175,77 @@ export class ChainAdapter {
     };
   }
 
+  /** So khoi hien tai cua chain dang noi (de danh dau moc dem Released/Blocked cua mot lan demo). */
+  public async getBlockNumber(): Promise<number> {
+    const { provider } = this.ensureVaultContract();
+    return provider.getBlockNumber();
+  }
+
+  // Quet log cong don de dem Released/Blocked: RPC cong khai cua Fuji gioi han eth_getLogs toi da 100 khoi moi lan.
+  private usdcAddressCache: string | null = null;
+  private chainIdCache: number | null = null;
+  private logScan: { from: number; scannedTo: number; released: number; blocked: number } | null = null;
+
+  /**
+   * Doc so lieu THAT tu chain cho Dashboard: so du USDC cua BudgetVault, dailySpent (khong can log),
+   * va so su kien Released / Blocked cua Vault tu `fromBlock` tro di (quet tung doan 45 khoi (2 truy van moi lo, RPC gioi han 100 khoi/lo), cong don).
+   * releasedCount/blockedCount la undefined neu khong quet duoc (so du van doc duoc).
+   */
+  public async readVaultStats(fromBlock: number): Promise<{
+    balanceUsdc: string;
+    dailySpentUsdc: string;
+    perTxCapUsdc: string;
+    dailyCapUsdc: string;
+    releasedCount?: number;
+    blockedCount?: number;
+    chainId: number;
+  }> {
+    const { vault, provider } = this.ensureVaultContract();
+    // Dia chi USDC va chainId khong doi: doc mot lan, de moi lan lam moi chi con balanceOf + dailySpent + blockNumber.
+    this.usdcAddressCache ??= (await vault.usdc()) as string;
+    const usdc = new Contract(this.usdcAddressCache, ["function balanceOf(address) view returns (uint256)"], provider);
+    this.chainIdCache ??= Number((await provider.getNetwork()).chainId);
+    const [balance, dailySpent, perTxCap, dailyCap, latest] = await Promise.all([
+      usdc.balanceOf(await vault.getAddress()) as Promise<bigint>,
+      vault.dailySpent() as Promise<bigint>,
+      vault.perTxCap() as Promise<bigint>,
+      vault.dailyCap() as Promise<bigint>,
+      provider.getBlockNumber(),
+    ]);
+
+    let releasedCount: number | undefined;
+    let blockedCount: number | undefined;
+    try {
+      if (latest - fromBlock > 5000) throw new Error("moc dem qua xa, bo qua dem su kien");
+      if (!this.logScan || this.logScan.from !== fromBlock) {
+        this.logScan = { from: fromBlock, scannedTo: fromBlock - 1, released: 0, blocked: 0 };
+      }
+      const scan = this.logScan;
+      while (scan.scannedTo < latest) {
+        const start = scan.scannedTo + 1;
+        const end = Math.min(start + 44, latest); // 2 truy van/lo x 45 khoi = 90 < gioi han 100 khoi cua RPC
+        const [rel, blk] = await Promise.all([vault.queryFilter("Released", start, end), vault.queryFilter("Blocked", start, end)]);
+        scan.released += rel.length;
+        scan.blocked += blk.length;
+        scan.scannedTo = end;
+      }
+      releasedCount = scan.released;
+      blockedCount = scan.blocked;
+    } catch (err) {
+      console.error("[BuyerAgent] Khong dem duoc su kien Released/Blocked:", (err as Error).message);
+    }
+
+    return {
+      balanceUsdc: formatUnits(balance, 6),
+      dailySpentUsdc: formatUnits(dailySpent, 6),
+      perTxCapUsdc: formatUnits(perTxCap, 6),
+      dailyCapUsdc: formatUnits(dailyCap, 6),
+      releasedCount,
+      blockedCount,
+      chainId: this.chainIdCache,
+    };
+  }
+
   /**
    * Attaches real-time Fuji event listeners when running in live mode.
    */
@@ -314,7 +385,7 @@ export class ChainAdapter {
     options: PayWithBudgetOptions
   ): Promise<PayWithBudgetResult<T>> {
     if (mode === "mock") {
-      return payWithBudgetMock<T>(url, options);
+      return { ...(await payWithBudgetMock<T>(url, options)), paymentMethod: "mock" };
     }
 
     // Live mode: BudgetVault.release() + x402 EIP-3009 payment flow on Avalanche Fuji
@@ -415,6 +486,7 @@ export class ChainAdapter {
           amountUsdc,
           payee: payTo,
           blocked: false,
+          paymentMethod: "x402",
         };
       }
 
@@ -453,10 +525,12 @@ export class ChainAdapter {
         amountUsdc: formatUnits(amountRaw, 6),
         payee: options.payeeAddress,
         blocked: false,
+        // Endpoint khong tra 402: chi BudgetVault.release cho agent, khong co thanh toan x402 toi payee.
+        paymentMethod: "vault-release",
       };
     }
 
-    return payWithBudgetMock<T>(url, options);
+    return { ...(await payWithBudgetMock<T>(url, options)), paymentMethod: "mock" };
   }
 
   public async attemptRogueRelease(
@@ -499,9 +573,9 @@ export class ChainAdapter {
       memo: string;
       defaultChallengeId: number;
     }
-  ): Promise<{ releaseTxHash: string; openTxHash: string; challengeId: number }> {
+  ): Promise<{ releaseTxHash: string; openTxHash: string; challengeId: number; deadlineMs?: number }> {
     if (mode === "live" && this.isLiveReady()) {
-      const { cfg, wallet, vault, market } = this.ensureLiveContracts();
+      const { cfg, provider, wallet, vault, market } = this.ensureLiveContracts();
       const bountyRaw = parseUnits(params.bountyUsdc, 6);
 
       const releaseTx = await vault.release(
@@ -558,10 +632,22 @@ export class ChainAdapter {
         }
       }
 
+      // Deadline THAT cua phien (challenges(id).deadline, tinh theo dong ho chain). Doi ra moc thoi gian cua may
+      // bang cach lay deadline tru thoi diem khoi mo phien, de Dashboard dem nguoc dung ca khi dong ho chain lech.
+      let deadlineMs: number | undefined;
+      try {
+        const ch = await market.challenges(BigInt(challengeId));
+        const openBlock = openRec ? await provider.getBlock(openRec.blockNumber) : null;
+        if (openBlock) deadlineMs = Date.now() + (Number(ch.deadline) - openBlock.timestamp) * 1000;
+      } catch (err) {
+        console.error("[BuyerAgent] Khong doc duoc deadline cua phien:", (err as Error).message);
+      }
+
       return {
         releaseTxHash: releaseRec?.hash || releaseTx.hash,
         openTxHash: openRec?.hash || openTx.hash,
         challengeId,
+        deadlineMs,
       };
     }
 

@@ -38,3 +38,14 @@ export interface DashboardEvent {
   txHash?: string;
   metadata?: Record<string, unknown>;
 }
+
+/** Phan Dashboard dung tu GET /state cua Buyer Agent (cac truong chain chi co khi balanceSource = "chain"). */
+export interface DashboardState {
+  vaultBalanceUsdc: string;
+  releasedCount?: number;
+  blockedCount?: number;
+  balanceSource?: "chain" | "simulated" | "unavailable";
+  chainId?: number;
+  perTxCapUsdc?: string;
+  dailyCapUsdc?: string;
+}

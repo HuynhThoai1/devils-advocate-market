@@ -11,8 +11,7 @@ export function split(total, weights) {
   return weights.map((w) =>
     Math.floor(((total * w) / sum) * 100) / 100
   );
-}
-// split(100, [1, 1, 1]) => [33.33, 33.33, 33.33] (Sum = 99.99)`;
+}`;
 
 const FIXED_SNIPPET = `// Artifact v2 (Patched Remainder Compensation)
 export function split(total, weights) {
@@ -29,22 +28,34 @@ export function split(total, weights) {
     }
   }
   return shares;
-}
-// split(100, [1, 1, 1]) => [33.33, 33.33, 33.34] (Sum = 100.00)`;
+}`;
 
 export function SandboxInspector({ events }: Props) {
   const [codeTab, setCodeTab] = useState<"proof" | "diff">("proof");
 
-  const criticARan = events.some((e) => e.summary.includes("Critic A"));
-  const criticBSubmitted = events.some(
-    (e) => e.eventType === "Submitted" || e.summary.includes("Critic B")
-  );
+  const simulatedTag = (e?: DashboardEvent) => (e?.metadata?.simulated ? " (simulated)" : "");
+  // Moi Critic co the co su kien o vong 1 (ban loi) va vong 2 (ban sua); thieu `round` thi coi la vong 1.
+  const criticEvent = (critic: "A" | "B", round: number) =>
+    events.find((e) => e.metadata?.critic === critic && Number(e.metadata?.round ?? 1) === round);
+  const criticAEvent = criticEvent("A", 1);
+  const criticBEvent = events.find((e) => e.eventType === "Submitted");
+  const criticAPatched = criticEvent("A", 2);
+  const criticBPatched = criticEvent("B", 2);
+  const roundLine = (e?: DashboardEvent) =>
+    e
+      ? `{ found: ${String(e.metadata?.found ?? false)} } after ${String(e.metadata?.attempts ?? "?")} candidates${simulatedTag(e)}`
+      : "";
+  const criticARan = Boolean(criticAEvent);
+  const criticBSubmitted = Boolean(criticBEvent);
   const refuted = events.some((e) => e.eventType === "Refuted");
-  const cleared = events.some((e) => e.eventType === "Cleared");
+  const clearedEvent = events.find((e) => e.eventType === "Cleared");
   const verifierEvent = [...events].reverse().find((e) => e.eventType === "VerifierResult");
-  const counterexampleText = String(
-    verifierEvent?.metadata?.input ?? "{ total: 100, weights: [1, 1, 1] }"
-  );
+
+  // Phan vi du that Critic B tim ra (tu phan hoi /review: witness), dinh dang { total: n, weights: [..] }.
+  const witness = criticBEvent?.metadata?.witness as { total: number; weights: number[] } | undefined;
+  const counterexampleText = witness
+    ? `{ total: ${witness.total}, weights: [${witness.weights.join(", ")}] }`
+    : String(verifierEvent?.metadata?.input ?? "");
 
   return (
     <div className="inspector-wrap">
@@ -53,13 +64,19 @@ export function SandboxInspector({ events }: Props) {
         <div className={`critic-card ${criticARan ? "critic-done" : ""}`}>
           <div className="critic-head">
             <span>Critic A · Basic Suite</span>
-            <span className="critic-fee">$0.01 x402</span>
+            <span className="critic-fee">$0.01 review fee</span>
           </div>
           <div className="critic-body">
             {criticARan ? (
               <span style={{ color: "var(--muted)" }}>
-                Tested even inputs <code>[1,1]</code>, <code>[2,3]</code> →{" "}
-                <strong>{`{ found: false }`}</strong>
+                <strong>{`{ found: ${String(criticAEvent?.metadata?.found ?? false)} }`}</strong>
+                {criticAEvent?.metadata?.notes ? ` — ${String(criticAEvent.metadata.notes)}` : ""}
+                {simulatedTag(criticAEvent)}
+                {criticAPatched && (
+                  <div style={{ marginTop: 4 }}>
+                    <strong>Round #2 (patched v2):</strong> {roundLine(criticAPatched)}
+                  </div>
+                )}
               </span>
             ) : (
               <span style={{ color: "var(--muted)" }}>Waiting for challenge review...</span>
@@ -71,14 +88,20 @@ export function SandboxInspector({ events }: Props) {
           <div className="critic-head">
             <span>Critic B · Fuzzer (seed=42)</span>
             <span className="critic-fee">
-              {refuted ? "WON $0.22 USDC" : "$0.01 x402 + $0.02 Stake"}
+              {refuted ? "WON $0.22 USDC" : "$0.01 fee + $0.02 Stake"}
             </span>
           </div>
           <div className="critic-body">
             {criticBSubmitted ? (
               <span style={{ color: refuted ? "var(--green)" : "var(--amber)" }}>
-                Found <code>{counterexampleText}</code> →{" "}
+                Found <code>{counterexampleText}</code>
+                {simulatedTag(criticBEvent)} →{" "}
                 <strong>{refuted ? "Refuted & Rewarded!" : "Submitted witnessHash"}</strong>
+                {criticBPatched && (
+                  <div style={{ marginTop: 4, color: "var(--muted)" }}>
+                    <strong>Round #2 (patched v2):</strong> {roundLine(criticBPatched)}
+                  </div>
+                )}
               </span>
             ) : (
               <span style={{ color: "var(--muted)" }}>Waiting for challenge review...</span>
@@ -110,14 +133,23 @@ export function SandboxInspector({ events }: Props) {
               <div style={{ color: "#f472b6", fontWeight: 700, marginBottom: 4 }}>
                 Deterministic Verifier Result ({String(verifierEvent.metadata?.verdict ?? "VERIFIED")}):
               </div>
-              <div>Input: {String(verifierEvent.metadata?.input ?? "{ total: 100, weights: [1, 1, 1] }")}</div>
-              <div>Output: {String(verifierEvent.metadata?.output ?? "[33.33, 33.33, 33.33]")}</div>
+              <div>Input: {String(verifierEvent.metadata?.input ?? "n/a")}</div>
+              <div>Output: {String(verifierEvent.metadata?.output ?? "n/a")}</div>
               <div style={{ color: "var(--red)", fontWeight: 700 }}>
-                Invariant Check (sum == total): {String(verifierEvent.metadata?.sum ?? "99.99 != 100.00")}
+                Invariant Check (sum == total): {String(verifierEvent.metadata?.sum ?? "n/a")}
+                {simulatedTag(verifierEvent)}
               </div>
-              {cleared && (
+              {(criticAPatched || criticBPatched || clearedEvent) && (
                 <div style={{ color: "var(--green)", fontWeight: 700, marginTop: 6 }}>
-                  Round #2 (Patched v2): split(100, [1, 1, 1]) → [33.33, 33.33, 33.34] → Sum 100.00 == 100.00 (CLEARED)
+                  Round #2 (Patched v2):
+                  {criticAPatched && <div>Critic A {roundLine(criticAPatched)}</div>}
+                  {criticBPatched && <div>Critic B {roundLine(criticBPatched)}</div>}
+                  {clearedEvent && (
+                    <div>
+                      Challenge #{clearedEvent.challengeId} CLEARED on-chain — window expired with no valid counterexample
+                      submitted.
+                    </div>
+                  )}
                 </div>
               )}
             </>

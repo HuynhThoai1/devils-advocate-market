@@ -8,11 +8,14 @@ interface Props {
     challengeMarket: string;
     usdc: string;
   };
+  /** chainId Buyer Agent dang noi; chi 43113 (Fuji) moi co Snowtrace. */
+  chainId?: number;
 }
 
 const SNOWTRACE_BASE = "https://testnet.snowtrace.io";
 
-export function ExplorerDrawer({ events, contracts }: Props) {
+export function ExplorerDrawer({ events, contracts, chainId }: Props) {
+  const isFuji = chainId === 43113;
   const [copied, setCopied] = useState(false);
 
   const txEvents = events.filter((e) => Boolean(e.txHash));
@@ -20,15 +23,15 @@ export function ExplorerDrawer({ events, contracts }: Props) {
   function buildMarkdownTable(): string {
     const rows = txEvents.map(
       (e) =>
-        `| ${e.stepLabel} | \`${e.contract}\` | \`${e.eventType}\` | ${e.amountUsdc ? `${e.amountUsdc} USDC` : "-"} | [${e.txHash?.slice(0, 12)}...](${SNOWTRACE_BASE}/tx/${e.txHash}) |`
+        `| ${e.stepLabel} | \`${e.contract}\` | \`${e.eventType}\` | ${e.amountUsdc ? `${e.amountUsdc} USDC` : "-"} | ${isFuji ? `[${e.txHash?.slice(0, 12)}...](${SNOWTRACE_BASE}/tx/${e.txHash})` : `\`${e.txHash?.slice(0, 12)}...\``} |`
     );
 
     return [
-      "### Avalanche Fuji Deployment & Demo Transactions",
+      isFuji ? "### Avalanche Fuji Deployment & Demo Transactions" : `### Demo Transactions (chainId ${chainId ?? "n/a"}, no public explorer)`,
       "",
       `- **BudgetVault:** \`${contracts.budgetVault}\``,
       `- **ChallengeMarket:** \`${contracts.challengeMarket}\``,
-      `- **USDC (Fuji):** \`${contracts.usdc}\``,
+      `- **USDC${isFuji ? " (Fuji)" : ""}:** \`${contracts.usdc}\``,
       "",
       "| Timeline | Component | Event | Amount | Snowtrace Tx |",
       "| :--- | :--- | :--- | :--- | :--- |",
@@ -46,7 +49,9 @@ export function ExplorerDrawer({ events, contracts }: Props) {
     <section className="card" style={{ marginTop: 20 }}>
       <div className="card-header">
         <div>
-          <h2 className="card-title">Avalanche Fuji Explorer &amp; Submission Export</h2>
+          <h2 className="card-title">
+            {isFuji ? "Avalanche Fuji Explorer & Submission Export" : "Contracts & Transactions Export"}
+          </h2>
           <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>
             BudgetVault: <code>{contracts.budgetVault}</code> · ChallengeMarket:{" "}
             <code>{contracts.challengeMarket}</code>
@@ -58,6 +63,8 @@ export function ExplorerDrawer({ events, contracts }: Props) {
       </div>
 
       <div className="explorer-chips">
+        {isFuji && (
+          <>
         <a
           className="explorer-chip"
           href={`${SNOWTRACE_BASE}/address/${contracts.usdc}`}
@@ -82,6 +89,8 @@ export function ExplorerDrawer({ events, contracts }: Props) {
         >
           ChallengeMarket Contract ↗
         </a>
+          </>
+        )}
         <span className="explorer-chip-muted">{txEvents.length} recorded transactions</span>
       </div>
     </section>

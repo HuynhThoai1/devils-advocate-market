@@ -4,7 +4,7 @@ import { ExplorerDrawer } from "./components/ExplorerDrawer.tsx";
 import { PromptInjectionAlert } from "./components/PromptInjectionAlert.tsx";
 import { SandboxInspector } from "./components/SandboxInspector.tsx";
 import { TeleprompterBar } from "./components/TeleprompterBar.tsx";
-import type { DashboardEvent, DemoRunMode, DemoStageId } from "./types.ts";
+import type { DashboardEvent, DashboardState, DemoRunMode, DemoStageId } from "./types.ts";
 
 const AGENT_API_URL = import.meta.env.VITE_BUYER_AGENT_URL || "http://localhost:4005";
 const SNOWTRACE_BASE = "https://testnet.snowtrace.io/tx/";
@@ -23,7 +23,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     stageId: "buy_quotes",
     contract: "BudgetVault",
     eventType: "Released",
-    summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+    summary: "Purchased Vendor A quote via simulated x402 — BudgetVault released 0.002 USDC to Agent wallet.",
     amountUsdc: "0.002",
     payee: "0x1111111111111111111111111111111111111111",
     txHash: "0x8a91f30c4e127b10a5e9d2b81f73c41908214a9b17d3e2f0a1b2c3d4e5f60001",
@@ -33,7 +33,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     stageId: "buy_quotes",
     contract: "BudgetVault",
     eventType: "Released",
-    summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+    summary: "Purchased Vendor B quote via simulated x402 — BudgetVault released 0.002 USDC to Agent wallet.",
     amountUsdc: "0.002",
     payee: "0x2222222222222222222222222222222222222222",
     txHash: "0x7c14b902f4d18e23c901a4f26b88d31044721f0c8a9b1c2d3e4f5a6b7c8d0002",
@@ -79,6 +79,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     contract: "ChallengeMarket",
     eventType: "Opened",
     summary: "Challenge #1 Opened for Vendor A (v1) — 30s challenge window, 0.20 USDC bounty locked.",
+    metadata: { windowSeconds: 30 },
     amountUsdc: "0.20",
     challengeId: 1,
     txHash: "0x11223344556677889900aabbccddeeff00112233445566778899aabbccdd0005",
@@ -88,7 +89,8 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     stageId: "critics_verify",
     contract: "x402",
     eventType: "AgentThought",
-    summary: "Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: false }.",
+    summary: "Critic A review fee 0.01 USDC via simulated x402 -> Ran vendor-style even tests, returned { found: false }.",
+    metadata: { critic: "A", found: false, simulated: true },
     amountUsdc: "0.01",
     payee: "0x3333333333333333333333333333333333333333",
     challengeId: 1,
@@ -100,10 +102,11 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     contract: "ChallengeMarket",
     eventType: "Submitted",
     summary:
-      "Critic B (seed=42) paid 0.01 USDC via x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
+      "Critic B (seed=42) review fee 0.01 USDC via simulated x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
     amountUsdc: "0.02",
     payee: "0x4444444444444444444444444444444444444444",
     challengeId: 1,
+    metadata: { critic: "B", witness: { total: 100, weights: [1, 1, 1] }, simulated: true },
     txHash: "0x33445566778899001122aabbccddeeff00112233445566778899aabbccdd0007",
   },
   {
@@ -119,6 +122,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
       output: "[33.33, 33.33, 33.33]",
       sum: "99.99 != 100.00",
       verdict: "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)",
+      simulated: true,
     },
   },
   {
@@ -150,9 +154,30 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     eventType: "Opened",
     summary:
       "Vendor A submitted patched v2 (remainder compensation). Challenge #2 Opened (30s window, 0.20 USDC bounty).",
+    metadata: { windowSeconds: 30 },
     amountUsdc: "0.20",
     challengeId: 2,
     txHash: "0x55667788990011223344aabbccddeeff00112233445566778899aabbccdd0009",
+  },
+  {
+    stepLabel: "2:20-2:30",
+    stageId: "patched_cleared",
+    contract: "x402",
+    eventType: "AgentThought",
+    summary: "Round #2: Critic A review fee 0.01 USDC via simulated x402 -> tried 5 candidates on patched v2, returned { found: false }.",
+    amountUsdc: "0.01",
+    challengeId: 2,
+    metadata: { critic: "A", round: 2, found: false, attempts: 5, simulated: true },
+  },
+  {
+    stepLabel: "2:20-2:30",
+    stageId: "patched_cleared",
+    contract: "x402",
+    eventType: "AgentThought",
+    summary: "Round #2: Critic B review fee 0.01 USDC via simulated x402 -> tried 2000 candidates on patched v2, returned { found: false }.",
+    amountUsdc: "0.01",
+    challengeId: 2,
+    metadata: { critic: "B", round: 2, found: false, attempts: 2000, simulated: true },
   },
   {
     stepLabel: "2:20-2:30",
@@ -191,6 +216,7 @@ export default function App() {
     usdc: "0x5425890298aed601595a70AB815c96711a31Bc65",
   });
 
+  const [snapshot, setSnapshot] = useState<DashboardState | null>(null);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -219,25 +245,55 @@ export default function App() {
     return () => es.close();
   }, []);
 
+  // So lieu Vault: hoi lai Buyer Agent sau moi su kien va 3 giay mot lan (live: doc that tu chain).
+  useEffect(() => {
+    if (!serverConnected) {
+      setSnapshot(null);
+      return;
+    }
+    let cancelled = false;
+    const load = () =>
+      fetch(`${AGENT_API_URL}/state`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((s) => {
+          if (!cancelled && s) setSnapshot(s as DashboardState);
+        })
+        .catch(() => {});
+    load();
+    const id = window.setInterval(load, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [serverConnected, events.length]);
+
+  // Dem nguoc theo deadline cua phien (metadata.deadlineMs tu Buyer Agent; replay thi tinh tu windowSeconds).
+  const [deadlineMs, setDeadlineMs] = useState<number | null>(null);
   useEffect(() => {
     const latestChallengeEvent = [...events]
       .reverse()
       .find((e) => e.eventType === "Opened" || e.eventType === "Refuted" || e.eventType === "Cleared");
-
-    if (latestChallengeEvent?.eventType === "Opened") {
-      setCountdown(30);
-    } else {
-      setCountdown(0);
+    if (latestChallengeEvent?.eventType !== "Opened") {
+      setDeadlineMs(null);
+      return;
     }
+    const m = latestChallengeEvent.metadata;
+    if (typeof m?.deadlineMs === "number") setDeadlineMs(m.deadlineMs);
+    else if (typeof m?.windowSeconds === "number")
+      setDeadlineMs(Date.parse(latestChallengeEvent.timestamp) + m.windowSeconds * 1000);
+    else setDeadlineMs(null);
   }, [events]);
 
   useEffect(() => {
-    if (countdown <= 0) return;
-    const id = window.setInterval(() => {
-      setCountdown((c) => (c > 0 ? c - 1 : 0));
-    }, 1000);
+    if (deadlineMs === null) {
+      setCountdown(0);
+      return;
+    }
+    const tick = () => setCountdown(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 500);
     return () => window.clearInterval(id);
-  }, [countdown]);
+  }, [deadlineMs]);
 
   const metrics = useMemo(() => {
     let vaultBalance = 10.0;
@@ -279,6 +335,32 @@ export default function App() {
       latestEvent,
     };
   }, [events]);
+
+  // x402 chi duoc nhan la da dung khi it nhat mot khoan thanh toan that su di qua x402 (paymentMethod do Buyer Agent ghi).
+  // Chi coi la Fuji (va hien link Snowtrace) khi Buyer Agent bao dang noi chainId 43113.
+  const chainId = snapshot?.balanceSource === "chain" ? snapshot.chainId : undefined;
+  const isFuji = chainId === 43113;
+  const x402Used = events.some((e) => e.metadata?.paymentMethod === "x402");
+  // Co "chain" = so that tu BudgetVault tren chain. Con lai (mock / replay) = so gia tinh tu cac su kien.
+  const onChainStats = snapshot?.balanceSource === "chain" ? snapshot : null;
+  const vaultBalanceText = onChainStats
+    ? Number(onChainStats.vaultBalanceUsdc).toFixed(3)
+    : snapshot?.balanceSource === "unavailable"
+    ? "—"
+    : metrics.vaultBalance;
+  const releasedShown = onChainStats?.releasedCount ?? metrics.releasedCount;
+  const blockedShown = onChainStats?.blockedCount ?? metrics.blockedCount;
+  // Han muc: live doc tu BudgetVault tren chain; mock/replay hien mac dinh (0.25 / 1.00), mat ket noi chain thi hien "—".
+  const fmtCap = (v: string) => Number(v).toFixed(2);
+  const capsUnavailable = snapshot?.balanceSource === "unavailable";
+  const perTxCapText = onChainStats?.perTxCapUsdc ? fmtCap(onChainStats.perTxCapUsdc) : capsUnavailable ? "—" : "0.25";
+  const dailyCapText = onChainStats?.dailyCapUsdc ? fmtCap(onChainStats.dailyCapUsdc) : capsUnavailable ? "—" : "1.00";
+  const capsSourceLabel = onChainStats?.dailyCapUsdc ? "read from chain" : "default policy, simulated";
+  const statsSourceLabel = onChainStats
+    ? "on-chain"
+    : snapshot?.balanceSource === "unavailable"
+    ? "chain unreachable"
+    : "simulated";
 
   async function handleStartDemo(tier: 1 | 2) {
     if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -373,8 +455,14 @@ export default function App() {
       <header className="header">
         <div>
           <div className="badge-row">
-            <span className="badge">Avalanche Fuji Testnet · Chain ID 43113</span>
-            <span className="badge badge-blue">x402 Micropayments + Challenge Market</span>
+            <span className="badge">
+              {isFuji
+                ? "Avalanche Fuji Testnet · Chain ID 43113"
+                : chainId
+                ? `Local / other chain · Chain ID ${chainId} (no Snowtrace)`
+                : "No chain connected (simulated data)"}
+            </span>
+            <span className="badge badge-blue">{x402Used ? "x402: payments settled via facilitator" : "x402: not used in this run"}</span>
             <span className="badge badge-blue">
               {serverConnected ? `Buyer Agent: Connected (${runMode.toUpperCase()})` : "Standalone UI Replay"}
             </span>
@@ -393,7 +481,6 @@ export default function App() {
             title="Select execution mode"
           >
             <option value="mock">Mode: Mock (Safe Demo)</option>
-            <option value="hybrid">Mode: Hybrid (Local + Fuji)</option>
             <option value="live">Mode: Live (Avalanche Fuji)</option>
           </select>
           <button className="btn btn-primary" disabled={isRunning} onClick={() => handleStartDemo(2)}>
@@ -425,24 +512,24 @@ export default function App() {
           </div>
           <div className="stat-grid">
             <div className="stat-box">
-              <div className="stat-label">Vault Balance</div>
-              <div className="stat-value">{metrics.vaultBalance} USDC</div>
+              <div className="stat-label">Vault Balance ({statsSourceLabel})</div>
+              <div className="stat-value">{vaultBalanceText} USDC</div>
             </div>
             <div className="stat-box">
               <div className="stat-label">Small Spends (Released)</div>
               <div className="stat-value" style={{ color: "var(--blue)" }}>
-                {metrics.releasedCount}
+                {releasedShown}
               </div>
             </div>
             <div className="stat-box">
               <div className="stat-label">Blocked Attempts</div>
               <div className="stat-value" style={{ color: "var(--red)" }}>
-                {metrics.blockedCount}
+                {blockedShown}
               </div>
             </div>
           </div>
           <p style={{ margin: "12px 0 0", fontSize: 13, color: "var(--muted)" }}>
-            Policy: <code>perTxCap = 0.25 USDC</code> · <code>dailyCap = 1.00 USDC</code> · Violations emit an immutable on-chain <code>Blocked</code> audit event without reverting.
+            Policy ({capsSourceLabel}): <code>perTxCap = {perTxCapText} USDC</code> · <code>dailyCap = {dailyCapText} USDC</code> · Violations emit an immutable on-chain <code>Blocked</code> audit event without reverting.
           </p>
         </div>
 
@@ -463,7 +550,7 @@ export default function App() {
               }`}
             >
               {metrics.challengeStatus}
-              {metrics.challengeStatus === "OPEN" ? ` · ${countdown}s` : ""}
+              {metrics.challengeStatus === "OPEN" && deadlineMs !== null ? ` · ${countdown}s` : ""}
             </span>
           </div>
 
@@ -473,7 +560,7 @@ export default function App() {
 
       <section className="card">
         <div className="card-header">
-          <h2 className="card-title">On-Chain &amp; x402 Real-Time Audit Log</h2>
+          <h2 className="card-title">On-Chain Real-Time Audit Log</h2>
           <span style={{ fontSize: 13, color: "var(--muted)" }}>{events.length} events</span>
         </div>
 
@@ -485,7 +572,7 @@ export default function App() {
           <div className="timeline-list">
             {events.map((ev) => {
               const rowClass =
-                ev.eventType === "Blocked"
+                ev.eventType === "Blocked" || ev.eventType === "Rejected"
                   ? "event-blocked"
                   : ev.eventType === "Refuted"
                   ? "event-refuted"
@@ -507,7 +594,11 @@ export default function App() {
                     )}
                   </div>
                   <div>
-                    {ev.txHash ? (
+                    {ev.txHash && !isFuji ? (
+                      <span className="tx-link" title={ev.txHash} style={{ cursor: "default" }}>
+                        {ev.txHash.slice(0, 10)}...
+                      </span>
+                    ) : ev.txHash ? (
                       <a
                         className="tx-link"
                         href={`${SNOWTRACE_BASE}${ev.txHash}`}
@@ -527,7 +618,7 @@ export default function App() {
         )}
       </section>
 
-      <ExplorerDrawer events={events} contracts={contracts} />
+      <ExplorerDrawer events={events} contracts={contracts} chainId={chainId} />
     </div>
   );
 }

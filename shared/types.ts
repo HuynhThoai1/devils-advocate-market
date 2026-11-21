@@ -49,6 +49,12 @@ export interface PayWithBudgetResult<T = unknown> {
   payee: string;
   blocked?: boolean;
   blockedReason?: BlockedReason;
+  /**
+   * Cach thanh toan THAT da chay (tuy chon): "x402" = ky EIP-3009 + header X-PAYMENT, facilitator thanh toan;
+   * "vault-release" = chi BudgetVault.release cho agent, endpoint khong doi x402 nen khong ai duoc tra on-chain;
+   * "mock" = gia lap.
+   */
+  paymentMethod?: "x402" | "vault-release" | "mock";
 }
 
 export interface QuoteResponse {
@@ -165,4 +171,14 @@ export interface DemoStateSnapshot {
     usdc: string;
   };
   events: DemoTimelineEvent[];
+  /** Cac truong duoi day tuy chon: chi co so that khi balanceSource = "chain". */
+  releasedCount?: number;
+  blockedCount?: number;
+  /** "chain" = doc tu chain; "simulated" = so gia (mock); "unavailable" = live nhung khong doc duoc chain. */
+  balanceSource?: "chain" | "simulated" | "unavailable";
+  /** chainId cua mang dang noi (chi co khi doc duoc chain). */
+  chainId?: number;
+  /** Han muc dang hieu luc tren chain (doc tu BudgetVault); chi co khi balanceSource = "chain". */
+  perTxCapUsdc?: string;
+  dailyCapUsdc?: string;
 }

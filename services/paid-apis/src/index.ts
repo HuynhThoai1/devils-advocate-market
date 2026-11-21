@@ -32,24 +32,30 @@ const harnessHash = keccak256(toUtf8Bytes(harnessCode));
 
 // Lat 1: Bat x402-express paymentMiddleware khi DEMO_MODE === "live"
 if (DEMO_MODE === "live") {
-  const payTo = (process.env.VENDOR_A_ADDRESS || addresses.actors.vendorA) as `0x${string}`;
   const facilitatorUrl = (process.env.FACILITATOR_URL ||
     "https://facilitator.payai.network") as `${string}://${string}`;
-  app.use(
-    paymentMiddleware(
-      payTo,
-      {
-        "GET /quotes/*": {
-          price: "$0.002",
-          network: "avalanche-fuji",
-          config: {
-            description: "Pay-As-You-Browse vendor quote data (x402 on Avalanche Fuji)",
+  // Moi duong dan co payTo rieng: bao gia cua Vendor A tra ve vi Vendor A, cua Vendor B tra ve vi Vendor B.
+  const quoteRoutes: Array<[string, string]> = [
+    ["vendor-a", process.env.VENDOR_A_ADDRESS || addresses.actors.vendorA],
+    ["vendor-b", process.env.VENDOR_B_ADDRESS || addresses.actors.vendorB],
+  ];
+  for (const [vendor, payTo] of quoteRoutes) {
+    app.use(
+      paymentMiddleware(
+        payTo as `0x${string}`,
+        {
+          [`GET /quotes/${vendor}`]: {
+            price: "$0.002",
+            network: "avalanche-fuji",
+            config: {
+              description: `Pay-As-You-Browse ${vendor} quote data (x402 on Avalanche Fuji)`,
+            },
           },
         },
-      },
-      { url: facilitatorUrl }
-    )
-  );
+        { url: facilitatorUrl }
+      )
+    );
+  }
 }
 
 app.get("/health", (_req, res) => {
