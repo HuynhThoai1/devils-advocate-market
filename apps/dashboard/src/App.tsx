@@ -317,6 +317,9 @@ export default function App() {
   }, [events]);
 
   // x402 chi duoc nhan la da dung khi it nhat mot khoan thanh toan that su di qua x402 (paymentMethod do Buyer Agent ghi).
+  // Chi coi la Fuji (va hien link Snowtrace) khi Buyer Agent bao dang noi chainId 43113.
+  const chainId = snapshot?.balanceSource === "chain" ? snapshot.chainId : undefined;
+  const isFuji = chainId === 43113;
   const x402Used = events.some((e) => e.metadata?.paymentMethod === "x402");
   // Co "chain" = so that tu BudgetVault tren chain. Con lai (mock / replay) = so gia tinh tu cac su kien.
   const onChainStats = snapshot?.balanceSource === "chain" ? snapshot : null;
@@ -426,7 +429,13 @@ export default function App() {
       <header className="header">
         <div>
           <div className="badge-row">
-            <span className="badge">Avalanche Fuji Testnet · Chain ID 43113</span>
+            <span className="badge">
+              {isFuji
+                ? "Avalanche Fuji Testnet · Chain ID 43113"
+                : chainId
+                ? `Local / other chain · Chain ID ${chainId} (no Snowtrace)`
+                : "No chain connected (simulated data)"}
+            </span>
             <span className="badge badge-blue">{x402Used ? "x402: payments settled via facilitator" : "x402: not used in this run"}</span>
             <span className="badge badge-blue">
               {serverConnected ? `Buyer Agent: Connected (${runMode.toUpperCase()})` : "Standalone UI Replay"}
@@ -559,7 +568,11 @@ export default function App() {
                     )}
                   </div>
                   <div>
-                    {ev.txHash ? (
+                    {ev.txHash && !isFuji ? (
+                      <span className="tx-link" title={ev.txHash} style={{ cursor: "default" }}>
+                        {ev.txHash.slice(0, 10)}...
+                      </span>
+                    ) : ev.txHash ? (
                       <a
                         className="tx-link"
                         href={`${SNOWTRACE_BASE}${ev.txHash}`}
@@ -579,7 +592,7 @@ export default function App() {
         )}
       </section>
 
-      <ExplorerDrawer events={events} contracts={contracts} />
+      <ExplorerDrawer events={events} contracts={contracts} chainId={chainId} />
     </div>
   );
 }
