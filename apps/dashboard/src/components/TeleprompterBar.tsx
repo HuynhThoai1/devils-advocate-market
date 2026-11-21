@@ -39,35 +39,35 @@ const STAGES: StageCue[] = [
     time: "1:00-1:20",
     label: "4. Challenge #1 Open",
     vnScript:
-      '"Khoản 2 USDC vượt trần, nên agent không được tự trả. Nó phải treo thưởng 0.20 USDC và mở phiên phản biện 30 giây."',
+      '"Khoản 2 USDC vượt trần, nên agent không được tự trả. Nó phải treo thưởng 0.20 USDC và mở phiên phản biện 60 giây."',
   },
   {
     id: "critics_verify",
     time: "1:20-1:55",
     label: "5. Critics & Verifier",
     vnScript:
-      '"Critic A chạy bộ test chẵn và không thấy lỗi. Critic B tìm ra đầu vào [1,1,1] làm tổng chia bị hụt 99.99 != 100. Verifier chạy lại đúng đầu vào đó để xác nhận."',
+      '"Critic A chạy bộ test chẵn và không thấy lỗi. Critic B tìm ra đầu vào total 1, weights [1, 2] làm tổng chia bị hụt, 0.99 thay vì 1. Verifier chạy lại đúng đầu vào đó để xác nhận."',
   },
   {
     id: "refuted_saved",
     time: "1:55-2:10",
     label: "6. Refuted & Saved",
     vnScript:
-      '"Contract trả thưởng 0.22 USDC cho Critic B và chặn khoản thanh toán 2 USDC. Critic A chỉ nhận phí kiểm tra 0.01 USDC."',
+      '"Contract trả thưởng 0.22 USDC cho Critic B và chặn khoản thanh toán 2 USDC. Mỗi lần thuê Critic tốn 0.01 USDC phí kiểm tra."',
   },
   {
     id: "patched_cleared",
     time: "2:10-2:35",
     label: "7. Patched & Cleared",
     vnScript:
-      '"Bên bán giao bản sửa v2. Lần này không ai bác được nên hết 30 giây phiên chuyển Cleared và 2 USDC mới được chuyển cho Vendor A."',
+      '"Bên bán giao bản sửa v2. Agent lại thuê cả Critic A và Critic B thử, lần này cả hai đều không tìm ra lỗi. Hết hạn, phiên chuyển Cleared và 2 USDC mới được chuyển cho Vendor A."',
   },
   {
     id: "explorer_recap",
     time: "2:35-3:00",
     label: "8. Fuji Explorer & Close",
     vnScript:
-      '"Mọi bước vừa rồi là giao dịch thật trên Avalanche Fuji. Giao dịch chốt nhanh nên phiên phản biện 30 giây là khả thi."',
+      '"Mọi bước vừa rồi là giao dịch thật trên Avalanche Fuji. Giao dịch chốt nhanh nên phiên phản biện chỉ cần 30 đến 60 giây là khả thi."',
   },
 ];
 

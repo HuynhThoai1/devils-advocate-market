@@ -22,6 +22,7 @@ import {
   selectPreferredVendor,
 } from "./agent-brain.js";
 import { ChainAdapter, fakeTxHash } from "./chain-adapter.js";
+import { challengeOutcome, reviewedCleanly } from "./outcome.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
@@ -195,6 +196,9 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
   let challenge2Id = 2;
   let lastResolveTxHash = "";
   let lastCriticBAddress = cfg.actors.criticB;
+  // URL ban sua (v2) de Critic thu o phien #2; mac dinh la endpoint artifact cua Paid APIs.
+  let fixedArtifactUrl = `${PAID_APIS_URL}/artifacts/fixed`;
+  let fixedHarnessUrl = `${PAID_APIS_URL}/artifacts/harness`;
 
   const steps: Array<() => Promise<void>> = [
     async () => {
@@ -423,8 +427,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         txHash: criticATxHash || (mode === "live" ? undefined : fakeTxHash()),
         // Du lieu that tu phan hoi /review (khong co khi mock ma Critic khong chay).
         metadata: criticARes
-          ? { critic: "A", found: criticARes.found, notes: criticARes.notes, attempts: criticARes.attempts, paymentMethod: criticAMethod }
-          : { critic: "A", simulated: true, paymentMethod: criticAMethod },
+          ? { critic: "A", round: 1, found: criticARes.found, notes: criticARes.notes, attempts: criticARes.attempts, paymentMethod: criticAMethod }
+          : { critic: "A", round: 1, simulated: true, paymentMethod: criticAMethod },
       });
 
       let criticBRes: CriticReviewResponse | null = null;
@@ -473,6 +477,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           witnessHash,
           witness,
           critic: "B",
+          round: 1,
           paymentMethod: cbMethod,
           notes: criticBRes?.notes,
           attempts: criticBRes?.attempts,
@@ -573,18 +578,22 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         if (!fixedQuoteRes.blocked && fixedQuoteRes.data?.artifactHash) {
           fixedArtifactHash = fixedQuoteRes.data.artifactHash;
           patchedHarnessHash = fixedQuoteRes.data.harnessHash || patchedHarnessHash;
+          fixedArtifactUrl = fixedQuoteRes.data.artifactUrl || fixedArtifactUrl;
+          fixedHarnessUrl = fixedQuoteRes.data.harnessUrl || fixedHarnessUrl;
         }
       } catch (err) {
         console.error("[BuyerAgent] Patched quote fetch failed (using local hash):", err);
       }
 
+      // Live: cua so >= 60s nhu phien #1, vi hai Critic phai tra phi + tim trong cua so (Critic bo qua khi con < 5s).
+      const challenge2Window = mode === "live" ? Math.max(plan.windowSeconds, 60) : plan.windowSeconds;
       const opened2 = await adapter.openChallengeWithBounty(mode, {
         payee: selected.payeeAddress,
         amountUsdc: selected.priceUsdc,
         artifactHash: fixedArtifactHash,
         harnessHash: patchedHarnessHash,
         bountyUsdc: plan.bountyUsdc,
-        windowSeconds: plan.windowSeconds,
+        windowSeconds: challenge2Window,
         memo: "bounty-challenge-2",
         defaultChallengeId: 2,
       });
@@ -605,15 +614,65 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "patched_cleared",
         contract: "ChallengeMarket",
         eventType: "Opened",
-        summary: `Vendor A submitted patched v2 (remainder compensation). Challenge #${challenge2Id} Opened (${plan.windowSeconds}s window, ${plan.bountyUsdc} USDC bounty).`,
+        summary: `Vendor A submitted patched v2 (remainder compensation). Challenge #${challenge2Id} Opened (${challenge2Window}s window, ${plan.bountyUsdc} USDC bounty).`,
         amountUsdc: plan.bountyUsdc,
         challengeId: challenge2Id,
         txHash: opened2.openTxHash,
         metadata: {
-          windowSeconds: plan.windowSeconds,
-          deadlineMs: opened2.deadlineMs ?? Date.now() + plan.windowSeconds * 1000,
+          windowSeconds: challenge2Window,
+          deadlineMs: opened2.deadlineMs ?? Date.now() + challenge2Window * 1000,
         },
       });
+    },
+    async () => {
+      // Phien #2: thue Critic A va B thu ban sua, giong phien #1. Live: ca hai phai thu that va tra found:false.
+      const reviewPatched = async (
+        critic: "A" | "B",
+        url: string,
+        payee: string,
+        label: string
+      ): Promise<void> => {
+        let res: CriticReviewResponse | null = null;
+        let method: PayWithBudgetResult["paymentMethod"];
+        let txHash = "";
+        try {
+          const r = await adapter.payWithBudget<CriticReviewResponse>(mode, `${url}/review`, {
+            method: "POST",
+            payeeAddress: payee,
+            memo: `review-v2-critic-${critic}`,
+            body: { challengeId: challenge2Id, artifactUrl: fixedArtifactUrl, harnessUrl: fixedHarnessUrl },
+          });
+          if (r.blocked) throw new Error(`BudgetVault blocked Critic ${critic} review payment (reason=${r.blockedReason})`);
+          res = r.data ?? null;
+          method = r.paymentMethod;
+          txHash = r.txHash || r.releaseTxHash;
+        } catch (err) {
+          console.error(`[BuyerAgent] Critic ${critic} review of patched v2 failed:`, err);
+          if (mode === "live") throw err;
+        }
+        const verdict = reviewedCleanly(res);
+        if (mode === "live" && !verdict.clean) {
+          throw new Error(`Critic ${critic} khong xac nhan duoc ban sua v2 trong live mode: ${verdict.why}`);
+        }
+        pushEvent({
+          stepLabel: "2:20-2:30",
+          stageId: "patched_cleared",
+          contract: method === "x402" ? "x402" : "BudgetVault",
+          eventType: "AgentThought",
+          summary: res
+            ? `Round #2: ${label} review fee 0.01 USDC via ${payName(method)} -> tried ${res.attempts ?? "?"} candidates on patched v2, returned { found: ${res.found} }.`
+            : `Round #2: ${label} (simulated, Critic not reachable) -> { found: false }.`,
+          amountUsdc: "0.01",
+          payee,
+          challengeId: challenge2Id,
+          txHash: txHash || (mode === "live" ? undefined : fakeTxHash()),
+          metadata: res
+            ? { critic, round: 2, found: res.found, notes: res.notes, attempts: res.attempts, paymentMethod: method }
+            : { critic, round: 2, found: false, simulated: true, paymentMethod: method },
+        });
+      };
+      await reviewPatched("A", CRITIC_A_URL, cfg.actors.criticA, "Critic A (examples)");
+      await reviewPatched("B", CRITIC_B_URL, cfg.actors.criticB, "Critic B (fuzz, seed=42)");
     },
     async () => {
       const settled = await adapter.finalizeAndExecuteLarge(mode, challenge2Id);
@@ -623,7 +682,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "patched_cleared",
         contract: "ChallengeMarket",
         eventType: "Cleared",
-        summary: `30s challenge window expired with zero valid counterexamples! Challenge #${challenge2Id} -> CLEARED, bounty refunded to BudgetVault.`,
+        summary: `Challenge window expired with zero valid counterexamples (Critic A and B both tried patched v2)! Challenge #${challenge2Id} -> CLEARED, bounty refunded to BudgetVault.`,
         amountUsdc: "0.20",
         challengeId: challenge2Id,
         txHash: settled.clearedTxHash,

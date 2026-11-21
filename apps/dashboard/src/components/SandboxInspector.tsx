@@ -33,8 +33,18 @@ export function split(total, weights) {
 export function SandboxInspector({ events }: Props) {
   const [codeTab, setCodeTab] = useState<"proof" | "diff">("proof");
 
-  const criticAEvent = events.find((e) => e.metadata?.critic === "A");
+  const simulatedTag = (e?: DashboardEvent) => (e?.metadata?.simulated ? " (simulated)" : "");
+  // Moi Critic co the co su kien o vong 1 (ban loi) va vong 2 (ban sua); thieu `round` thi coi la vong 1.
+  const criticEvent = (critic: "A" | "B", round: number) =>
+    events.find((e) => e.metadata?.critic === critic && Number(e.metadata?.round ?? 1) === round);
+  const criticAEvent = criticEvent("A", 1);
   const criticBEvent = events.find((e) => e.eventType === "Submitted");
+  const criticAPatched = criticEvent("A", 2);
+  const criticBPatched = criticEvent("B", 2);
+  const roundLine = (e?: DashboardEvent) =>
+    e
+      ? `{ found: ${String(e.metadata?.found ?? false)} } after ${String(e.metadata?.attempts ?? "?")} candidates${simulatedTag(e)}`
+      : "";
   const criticARan = Boolean(criticAEvent);
   const criticBSubmitted = Boolean(criticBEvent);
   const refuted = events.some((e) => e.eventType === "Refuted");
@@ -46,7 +56,6 @@ export function SandboxInspector({ events }: Props) {
   const counterexampleText = witness
     ? `{ total: ${witness.total}, weights: [${witness.weights.join(", ")}] }`
     : String(verifierEvent?.metadata?.input ?? "");
-  const simulatedTag = (e?: DashboardEvent) => (e?.metadata?.simulated ? " (simulated)" : "");
 
   return (
     <div className="inspector-wrap">
@@ -63,6 +72,11 @@ export function SandboxInspector({ events }: Props) {
                 <strong>{`{ found: ${String(criticAEvent?.metadata?.found ?? false)} }`}</strong>
                 {criticAEvent?.metadata?.notes ? ` — ${String(criticAEvent.metadata.notes)}` : ""}
                 {simulatedTag(criticAEvent)}
+                {criticAPatched && (
+                  <div style={{ marginTop: 4 }}>
+                    <strong>Round #2 (patched v2):</strong> {roundLine(criticAPatched)}
+                  </div>
+                )}
               </span>
             ) : (
               <span style={{ color: "var(--muted)" }}>Waiting for challenge review...</span>
@@ -83,6 +97,11 @@ export function SandboxInspector({ events }: Props) {
                 Found <code>{counterexampleText}</code>
                 {simulatedTag(criticBEvent)} →{" "}
                 <strong>{refuted ? "Refuted & Rewarded!" : "Submitted witnessHash"}</strong>
+                {criticBPatched && (
+                  <div style={{ marginTop: 4, color: "var(--muted)" }}>
+                    <strong>Round #2 (patched v2):</strong> {roundLine(criticBPatched)}
+                  </div>
+                )}
               </span>
             ) : (
               <span style={{ color: "var(--muted)" }}>Waiting for challenge review...</span>
@@ -120,10 +139,17 @@ export function SandboxInspector({ events }: Props) {
                 Invariant Check (sum == total): {String(verifierEvent.metadata?.sum ?? "n/a")}
                 {simulatedTag(verifierEvent)}
               </div>
-              {clearedEvent && (
+              {(criticAPatched || criticBPatched || clearedEvent) && (
                 <div style={{ color: "var(--green)", fontWeight: 700, marginTop: 6 }}>
-                  Round #2 (Patched v2): Challenge #{clearedEvent.challengeId} CLEARED on-chain — window expired with no valid
-                  counterexample submitted.
+                  Round #2 (Patched v2):
+                  {criticAPatched && <div>Critic A {roundLine(criticAPatched)}</div>}
+                  {criticBPatched && <div>Critic B {roundLine(criticBPatched)}</div>}
+                  {clearedEvent && (
+                    <div>
+                      Challenge #{clearedEvent.challengeId} CLEARED on-chain — window expired with no valid counterexample
+                      submitted.
+                    </div>
+                  )}
                 </div>
               )}
             </>

@@ -162,6 +162,26 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
   {
     stepLabel: "2:20-2:30",
     stageId: "patched_cleared",
+    contract: "x402",
+    eventType: "AgentThought",
+    summary: "Round #2: Critic A review fee 0.01 USDC via simulated x402 -> tried 5 candidates on patched v2, returned { found: false }.",
+    amountUsdc: "0.01",
+    challengeId: 2,
+    metadata: { critic: "A", round: 2, found: false, attempts: 5, simulated: true },
+  },
+  {
+    stepLabel: "2:20-2:30",
+    stageId: "patched_cleared",
+    contract: "x402",
+    eventType: "AgentThought",
+    summary: "Round #2: Critic B review fee 0.01 USDC via simulated x402 -> tried 2000 candidates on patched v2, returned { found: false }.",
+    amountUsdc: "0.01",
+    challengeId: 2,
+    metadata: { critic: "B", round: 2, found: false, attempts: 2000, simulated: true },
+  },
+  {
+    stepLabel: "2:20-2:30",
+    stageId: "patched_cleared",
     contract: "ChallengeMarket",
     eventType: "Cleared",
     summary:

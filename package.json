@@ -23,7 +23,8 @@
     "challenge:local": "npx tsx scripts/run-challenge.ts --network local",
     "contracts:test": "npm --workspace=contracts run test",
     "contracts:compile": "npm --workspace=contracts run compile",
-    "deploy:vault:fuji": "npm --workspace=contracts run deploy:vault:fuji"
+    "deploy:vault:fuji": "npm --workspace=contracts run deploy:vault:fuji",
+    "agent:test": "npm --workspace=services/buyer-agent run test"
   },
   "devDependencies": {
     "dotenv": "^16.4.5",
