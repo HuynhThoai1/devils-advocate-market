@@ -446,7 +446,6 @@ export default function App() {
             title="Select execution mode"
           >
             <option value="mock">Mode: Mock (Safe Demo)</option>
-            <option value="hybrid">Mode: Hybrid (Local + Fuji)</option>
             <option value="live">Mode: Live (Avalanche Fuji)</option>
           </select>
           <button className="btn btn-primary" disabled={isRunning} onClick={() => handleStartDemo(2)}>
