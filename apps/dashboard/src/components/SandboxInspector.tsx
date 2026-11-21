@@ -11,8 +11,7 @@ export function split(total, weights) {
   return weights.map((w) =>
     Math.floor(((total * w) / sum) * 100) / 100
   );
-}
-// split(100, [1, 1, 1]) => [33.33, 33.33, 33.33] (Sum = 99.99)`;
+}`;
 
 const FIXED_SNIPPET = `// Artifact v2 (Patched Remainder Compensation)
 export function split(total, weights) {
@@ -29,22 +28,25 @@ export function split(total, weights) {
     }
   }
   return shares;
-}
-// split(100, [1, 1, 1]) => [33.33, 33.33, 33.34] (Sum = 100.00)`;
+}`;
 
 export function SandboxInspector({ events }: Props) {
   const [codeTab, setCodeTab] = useState<"proof" | "diff">("proof");
 
-  const criticARan = events.some((e) => e.summary.includes("Critic A"));
-  const criticBSubmitted = events.some(
-    (e) => e.eventType === "Submitted" || e.summary.includes("Critic B")
-  );
+  const criticAEvent = events.find((e) => e.metadata?.critic === "A");
+  const criticBEvent = events.find((e) => e.eventType === "Submitted");
+  const criticARan = Boolean(criticAEvent);
+  const criticBSubmitted = Boolean(criticBEvent);
   const refuted = events.some((e) => e.eventType === "Refuted");
-  const cleared = events.some((e) => e.eventType === "Cleared");
+  const clearedEvent = events.find((e) => e.eventType === "Cleared");
   const verifierEvent = [...events].reverse().find((e) => e.eventType === "VerifierResult");
-  const counterexampleText = String(
-    verifierEvent?.metadata?.input ?? "{ total: 100, weights: [1, 1, 1] }"
-  );
+
+  // Phan vi du that Critic B tim ra (tu phan hoi /review: witness), dinh dang { total: n, weights: [..] }.
+  const witness = criticBEvent?.metadata?.witness as { total: number; weights: number[] } | undefined;
+  const counterexampleText = witness
+    ? `{ total: ${witness.total}, weights: [${witness.weights.join(", ")}] }`
+    : String(verifierEvent?.metadata?.input ?? "");
+  const simulatedTag = (e?: DashboardEvent) => (e?.metadata?.simulated ? " (simulated)" : "");
 
   return (
     <div className="inspector-wrap">
@@ -58,8 +60,9 @@ export function SandboxInspector({ events }: Props) {
           <div className="critic-body">
             {criticARan ? (
               <span style={{ color: "var(--muted)" }}>
-                Tested even inputs <code>[1,1]</code>, <code>[2,3]</code> →{" "}
-                <strong>{`{ found: false }`}</strong>
+                <strong>{`{ found: ${String(criticAEvent?.metadata?.found ?? false)} }`}</strong>
+                {criticAEvent?.metadata?.notes ? ` — ${String(criticAEvent.metadata.notes)}` : ""}
+                {simulatedTag(criticAEvent)}
               </span>
             ) : (
               <span style={{ color: "var(--muted)" }}>Waiting for challenge review...</span>
@@ -77,7 +80,8 @@ export function SandboxInspector({ events }: Props) {
           <div className="critic-body">
             {criticBSubmitted ? (
               <span style={{ color: refuted ? "var(--green)" : "var(--amber)" }}>
-                Found <code>{counterexampleText}</code> →{" "}
+                Found <code>{counterexampleText}</code>
+                {simulatedTag(criticBEvent)} →{" "}
                 <strong>{refuted ? "Refuted & Rewarded!" : "Submitted witnessHash"}</strong>
               </span>
             ) : (
@@ -110,14 +114,16 @@ export function SandboxInspector({ events }: Props) {
               <div style={{ color: "#f472b6", fontWeight: 700, marginBottom: 4 }}>
                 Deterministic Verifier Result ({String(verifierEvent.metadata?.verdict ?? "VERIFIED")}):
               </div>
-              <div>Input: {String(verifierEvent.metadata?.input ?? "{ total: 100, weights: [1, 1, 1] }")}</div>
-              <div>Output: {String(verifierEvent.metadata?.output ?? "[33.33, 33.33, 33.33]")}</div>
+              <div>Input: {String(verifierEvent.metadata?.input ?? "n/a")}</div>
+              <div>Output: {String(verifierEvent.metadata?.output ?? "n/a")}</div>
               <div style={{ color: "var(--red)", fontWeight: 700 }}>
-                Invariant Check (sum == total): {String(verifierEvent.metadata?.sum ?? "99.99 != 100.00")}
+                Invariant Check (sum == total): {String(verifierEvent.metadata?.sum ?? "n/a")}
+                {simulatedTag(verifierEvent)}
               </div>
-              {cleared && (
+              {clearedEvent && (
                 <div style={{ color: "var(--green)", fontWeight: 700, marginTop: 6 }}>
-                  Round #2 (Patched v2): split(100, [1, 1, 1]) → [33.33, 33.33, 33.34] → Sum 100.00 == 100.00 (CLEARED)
+                  Round #2 (Patched v2): Challenge #{clearedEvent.challengeId} CLEARED on-chain — window expired with no valid
+                  counterexample submitted.
                 </div>
               )}
             </>

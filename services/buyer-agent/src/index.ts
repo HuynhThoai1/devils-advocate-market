@@ -384,6 +384,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
     },
     async () => {
       let criticATxHash = "";
+      let criticARes: CriticReviewResponse | null = null;
       try {
         const caRes = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_A_URL}/review`, {
           method: "POST",
@@ -391,6 +392,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           body: { challengeId: challenge1Id, artifactUrl: quoteA.artifactUrl, harnessUrl: quoteA.harnessUrl },
         });
         criticATxHash = caRes.txHash || caRes.releaseTxHash;
+        criticARes = caRes.data ?? null;
       } catch (err) {
         console.error("[BuyerAgent] Critic A review failed:", err);
       }
@@ -399,11 +401,15 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "critics_verify",
         contract: "x402",
         eventType: "AgentThought",
-        summary: "Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: false }.",
+        summary: `Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: ${criticARes?.found ?? false} }.`,
         amountUsdc: "0.01",
         payee: cfg.actors.criticA,
         challengeId: challenge1Id,
         txHash: criticATxHash || (mode === "live" ? undefined : fakeTxHash()),
+        // Du lieu that tu phan hoi /review (khong co khi mock ma Critic khong chay).
+        metadata: criticARes
+          ? { critic: "A", found: criticARes.found, notes: criticARes.notes, attempts: criticARes.attempts }
+          : { critic: "A", simulated: true },
       });
 
       let criticBRes: CriticReviewResponse | null = null;
@@ -446,7 +452,14 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         payee: lastCriticBAddress,
         challengeId: challenge1Id,
         txHash: criticBRes?.submitTxHash || cbPayTxHash || fakeTxHash(),
-        metadata: { witnessHash, witness },
+        metadata: {
+          witnessHash,
+          witness,
+          critic: "B",
+          notes: criticBRes?.notes,
+          attempts: criticBRes?.attempts,
+          simulated: !criticBRes?.witness,
+        },
       });
 
       let verifyData: VerifyResponse | null = criticBRes?.verify ?? null;
@@ -470,27 +483,43 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
       }
 
       lastResolveTxHash = verifyData?.resolveTxHash || "";
-      const actualOutput = verifyData?.actualOutput || [33.33, 33.33, 33.33];
-      const actualSum = verifyData?.actualSum ?? 99.99;
+      const fmtWitness = (w: { total: number; weights: number[] }) =>
+        `{ total: ${w.total}, weights: [${w.weights.join(", ")}] }`;
+      const real = Boolean(criticBRes?.witness);
+      const hasVerify = Boolean(verifyData?.actualOutput && verifyData.actualSum !== undefined);
       const expectedTotal = verifyData?.expectedTotal ?? witness.total;
-      const inputText = criticBRes?.witness
-        ? JSON.stringify(witness)
-        : "{ total: 100, weights: [1, 1, 1] }";
-      const sumMismatch = `${actualSum.toFixed(2)} != ${expectedTotal.toFixed(2)}`;
+      // So that tu Verifier. Chi khi mock ma khong co Critic/Verifier chay moi dung so mau (danh dau simulated).
+      const actualOutput = verifyData?.actualOutput ?? (real ? undefined : [33.33, 33.33, 33.33]);
+      const actualSum = verifyData?.actualSum ?? (real ? undefined : 99.99);
+      const inputText = real ? fmtWitness(witness) : "{ total: 100, weights: [1, 1, 1] }";
+      const sumMismatch =
+        actualSum === undefined
+          ? "n/a (Verifier chua tra ket qua)"
+          : `${actualSum.toFixed(2)} ${verifyData?.valid === false ? "==" : "!="} ${expectedTotal.toFixed(2)}`;
+      const verdict =
+        verifyData?.valid === false
+          ? "COUNTEREXAMPLE REJECTED (harness passed)"
+          : verifyData
+            ? "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)"
+            : "NO VERIFIER RESULT";
 
       pushEvent({
         stepLabel: "1:50-1:55",
         stageId: "critics_verify",
         contract: "Verifier",
         eventType: "VerifierResult",
-        summary: `Verifier deterministic sandbox: split(${witness.total}, ${JSON.stringify(witness.weights)}) -> ${JSON.stringify(actualOutput)} -> Sum ${sumMismatch}!`,
+        summary:
+          actualOutput && actualSum !== undefined
+            ? `Verifier deterministic sandbox: split(${witness.total}, ${JSON.stringify(witness.weights)}) -> ${JSON.stringify(actualOutput)} -> Sum ${sumMismatch}!`
+            : `Verifier: ${verdict}.`,
         challengeId: challenge1Id,
         metadata: {
           input: inputText,
-          output: JSON.stringify(actualOutput),
+          output: actualOutput ? JSON.stringify(actualOutput) : undefined,
           sum: sumMismatch,
-          verdict: "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)",
-          signature: verifyData?.signature || "0xverifier_sig_demo",
+          verdict,
+          signature: verifyData?.signature,
+          simulated: !real && !hasVerify,
         },
       });
     },

@@ -89,6 +89,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     contract: "x402",
     eventType: "AgentThought",
     summary: "Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: false }.",
+    metadata: { critic: "A", found: false, simulated: true },
     amountUsdc: "0.01",
     payee: "0x3333333333333333333333333333333333333333",
     challengeId: 1,
@@ -104,6 +105,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     amountUsdc: "0.02",
     payee: "0x4444444444444444444444444444444444444444",
     challengeId: 1,
+    metadata: { critic: "B", witness: { total: 100, weights: [1, 1, 1] }, simulated: true },
     txHash: "0x33445566778899001122aabbccddeeff00112233445566778899aabbccdd0007",
   },
   {
@@ -119,6 +121,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
       output: "[33.33, 33.33, 33.33]",
       sum: "99.99 != 100.00",
       verdict: "VALID COUNTEREXAMPLE (ECDSA Signed by Verifier)",
+      simulated: true,
     },
   },
   {
