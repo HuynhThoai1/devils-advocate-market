@@ -5,7 +5,7 @@
   "explorerUrl": "https://testnet.snowtrace.io",
   "usdc": "0x5425890298aed601595a70AB815c96711a31Bc65",
   "contracts": {
-    "budgetVault": "0x5F5d316f7aBAc69B26746dcDB72F9d75c90eA269",
+    "budgetVault": "0xdc9992a07102c4CC2e4d096bbCFb01d2B31B0CCf",
     "challengeMarket": "0x204Ab1cF2E4a9bCD57BDf74b3F5F38576a28B03c"
   },
   "actors": {
