@@ -350,6 +350,12 @@ export default function App() {
     : metrics.vaultBalance;
   const releasedShown = onChainStats?.releasedCount ?? metrics.releasedCount;
   const blockedShown = onChainStats?.blockedCount ?? metrics.blockedCount;
+  // Han muc: live doc tu BudgetVault tren chain; mock/replay hien mac dinh (0.25 / 1.00), mat ket noi chain thi hien "—".
+  const fmtCap = (v: string) => Number(v).toFixed(2);
+  const capsUnavailable = snapshot?.balanceSource === "unavailable";
+  const perTxCapText = onChainStats?.perTxCapUsdc ? fmtCap(onChainStats.perTxCapUsdc) : capsUnavailable ? "—" : "0.25";
+  const dailyCapText = onChainStats?.dailyCapUsdc ? fmtCap(onChainStats.dailyCapUsdc) : capsUnavailable ? "—" : "1.00";
+  const capsSourceLabel = onChainStats?.dailyCapUsdc ? "read from chain" : "default policy, simulated";
   const statsSourceLabel = onChainStats
     ? "on-chain"
     : snapshot?.balanceSource === "unavailable"
@@ -523,7 +529,7 @@ export default function App() {
             </div>
           </div>
           <p style={{ margin: "12px 0 0", fontSize: 13, color: "var(--muted)" }}>
-            Policy: <code>perTxCap = 0.25 USDC</code> · <code>dailyCap = 1.00 USDC</code> · Violations emit an immutable on-chain <code>Blocked</code> audit event without reverting.
+            Policy ({capsSourceLabel}): <code>perTxCap = {perTxCapText} USDC</code> · <code>dailyCap = {dailyCapText} USDC</code> · Violations emit an immutable on-chain <code>Blocked</code> audit event without reverting.
           </p>
         </div>
 

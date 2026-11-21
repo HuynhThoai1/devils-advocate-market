@@ -188,10 +188,20 @@ function getSnapshot(): DemoStateSnapshot {
           releasedCount: chainStats!.releasedCount,
           blockedCount: chainStats!.blockedCount,
           chainId: chainStats!.chainId,
+          perTxCapUsdc: chainStats!.perTxCapUsdc,
+          dailyCapUsdc: chainStats!.dailyCapUsdc,
         }
       : {}),
     balanceSource: onChain ? "chain" : unavailable || chainStatsError ? "unavailable" : "simulated",
   };
+}
+
+/** Han muc dung de hien thi: live doc tu chain (BudgetVault); mock dung mac dinh trong addresses.json. */
+function capsText(cfgDefaults: { perTxCapUsdc: string; dailyCapUsdc: string }): string {
+  const fmt = (v: string) => Number(v).toFixed(2);
+  if (chainStats) return `perTxCap=${fmt(chainStats.perTxCapUsdc)} USDC, dailyCap=${fmt(chainStats.dailyCapUsdc)} USDC`;
+  if (useChain()) return "perTxCap/dailyCap: chua doc duoc tu chain";
+  return `perTxCap=${fmt(cfgDefaults.perTxCapUsdc)} USDC, dailyCap=${fmt(cfgDefaults.dailyCapUsdc)} USDC`;
 }
 
 /** Mo ta cach thanh toan THAT (khong ghi "x402" neu khong co thanh toan x402). */
@@ -224,7 +234,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         contract: "BuyerAgent",
         eventType: "AgentThought",
         summary:
-          'Task received: "Procure the best reward-splitting module within 2.00 USDC budget" (perTxCap=0.25 USDC, dailyCap=1.00 USDC).',
+          `Task received: "Procure the best reward-splitting module within 2.00 USDC budget" (${capsText(cfg.policyDefaults)}).`,
       });
     },
     async () => {
@@ -373,7 +383,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
   steps.push(
     async () => {
       const selected = selectPreferredVendor([quoteA, quoteB]);
-      const plan = evaluatePurchasePolicy(selected, cfg.policyDefaults.perTxCapUsdc);
+      const plan = evaluatePurchasePolicy(selected, chainStats?.perTxCapUsdc ?? cfg.policyDefaults.perTxCapUsdc);
       const challenge1Window =
         mode === "live" ? Math.max(plan.windowSeconds, 60) : plan.windowSeconds;
       const opened1 = await adapter.openChallengeWithBounty(mode, {
@@ -597,7 +607,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
     },
     async () => {
       const selected = selectPreferredVendor([quoteA, quoteB]);
-      const plan = evaluatePurchasePolicy(selected, cfg.policyDefaults.perTxCapUsdc);
+      const plan = evaluatePurchasePolicy(selected, chainStats?.perTxCapUsdc ?? cfg.policyDefaults.perTxCapUsdc);
       let fixedArtifactHash = fileHash(
         fs.readFileSync(path.resolve(__dirname, "../../../shared/artifacts-sample/artifact-fixed.js"))
       );

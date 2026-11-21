@@ -194,6 +194,8 @@ export class ChainAdapter {
   public async readVaultStats(fromBlock: number): Promise<{
     balanceUsdc: string;
     dailySpentUsdc: string;
+    perTxCapUsdc: string;
+    dailyCapUsdc: string;
     releasedCount?: number;
     blockedCount?: number;
     chainId: number;
@@ -203,9 +205,11 @@ export class ChainAdapter {
     this.usdcAddressCache ??= (await vault.usdc()) as string;
     const usdc = new Contract(this.usdcAddressCache, ["function balanceOf(address) view returns (uint256)"], provider);
     this.chainIdCache ??= Number((await provider.getNetwork()).chainId);
-    const [balance, dailySpent, latest] = await Promise.all([
+    const [balance, dailySpent, perTxCap, dailyCap, latest] = await Promise.all([
       usdc.balanceOf(await vault.getAddress()) as Promise<bigint>,
       vault.dailySpent() as Promise<bigint>,
+      vault.perTxCap() as Promise<bigint>,
+      vault.dailyCap() as Promise<bigint>,
       provider.getBlockNumber(),
     ]);
 
@@ -234,6 +238,8 @@ export class ChainAdapter {
     return {
       balanceUsdc: formatUnits(balance, 6),
       dailySpentUsdc: formatUnits(dailySpent, 6),
+      perTxCapUsdc: formatUnits(perTxCap, 6),
+      dailyCapUsdc: formatUnits(dailyCap, 6),
       releasedCount,
       blockedCount,
       chainId: this.chainIdCache,

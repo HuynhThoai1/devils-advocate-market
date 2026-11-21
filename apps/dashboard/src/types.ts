@@ -46,4 +46,6 @@ export interface DashboardState {
   blockedCount?: number;
   balanceSource?: "chain" | "simulated" | "unavailable";
   chainId?: number;
+  perTxCapUsdc?: string;
+  dailyCapUsdc?: string;
 }

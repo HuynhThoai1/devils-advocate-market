@@ -178,4 +178,7 @@ export interface DemoStateSnapshot {
   balanceSource?: "chain" | "simulated" | "unavailable";
   /** chainId cua mang dang noi (chi co khi doc duoc chain). */
   chainId?: number;
+  /** Han muc dang hieu luc tren chain (doc tu BudgetVault); chi co khi balanceSource = "chain". */
+  perTxCapUsdc?: string;
+  dailyCapUsdc?: string;
 }
