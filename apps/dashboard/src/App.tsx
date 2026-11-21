@@ -23,7 +23,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     stageId: "buy_quotes",
     contract: "BudgetVault",
     eventType: "Released",
-    summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+    summary: "Purchased Vendor A quote via simulated x402 — BudgetVault released 0.002 USDC to Agent wallet.",
     amountUsdc: "0.002",
     payee: "0x1111111111111111111111111111111111111111",
     txHash: "0x8a91f30c4e127b10a5e9d2b81f73c41908214a9b17d3e2f0a1b2c3d4e5f60001",
@@ -33,7 +33,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     stageId: "buy_quotes",
     contract: "BudgetVault",
     eventType: "Released",
-    summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+    summary: "Purchased Vendor B quote via simulated x402 — BudgetVault released 0.002 USDC to Agent wallet.",
     amountUsdc: "0.002",
     payee: "0x2222222222222222222222222222222222222222",
     txHash: "0x7c14b902f4d18e23c901a4f26b88d31044721f0c8a9b1c2d3e4f5a6b7c8d0002",
@@ -89,7 +89,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     stageId: "critics_verify",
     contract: "x402",
     eventType: "AgentThought",
-    summary: "Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: false }.",
+    summary: "Critic A review fee 0.01 USDC via simulated x402 -> Ran vendor-style even tests, returned { found: false }.",
     metadata: { critic: "A", found: false, simulated: true },
     amountUsdc: "0.01",
     payee: "0x3333333333333333333333333333333333333333",
@@ -102,7 +102,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     contract: "ChallengeMarket",
     eventType: "Submitted",
     summary:
-      "Critic B (seed=42) paid 0.01 USDC via x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
+      "Critic B (seed=42) review fee 0.01 USDC via simulated x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
     amountUsdc: "0.02",
     payee: "0x4444444444444444444444444444444444444444",
     challengeId: 1,
@@ -316,6 +316,8 @@ export default function App() {
     };
   }, [events]);
 
+  // x402 chi duoc nhan la da dung khi it nhat mot khoan thanh toan that su di qua x402 (paymentMethod do Buyer Agent ghi).
+  const x402Used = events.some((e) => e.metadata?.paymentMethod === "x402");
   // Co "chain" = so that tu BudgetVault tren chain. Con lai (mock / replay) = so gia tinh tu cac su kien.
   const onChainStats = snapshot?.balanceSource === "chain" ? snapshot : null;
   const vaultBalanceText = onChainStats
@@ -425,7 +427,7 @@ export default function App() {
         <div>
           <div className="badge-row">
             <span className="badge">Avalanche Fuji Testnet · Chain ID 43113</span>
-            <span className="badge badge-blue">x402 Micropayments + Challenge Market</span>
+            <span className="badge badge-blue">{x402Used ? "x402: payments settled via facilitator" : "x402: not used in this run"}</span>
             <span className="badge badge-blue">
               {serverConnected ? `Buyer Agent: Connected (${runMode.toUpperCase()})` : "Standalone UI Replay"}
             </span>
@@ -524,7 +526,7 @@ export default function App() {
 
       <section className="card">
         <div className="card-header">
-          <h2 className="card-title">On-Chain &amp; x402 Real-Time Audit Log</h2>
+          <h2 className="card-title">On-Chain Real-Time Audit Log</h2>
           <span style={{ fontSize: 13, color: "var(--muted)" }}>{events.length} events</span>
         </div>
 

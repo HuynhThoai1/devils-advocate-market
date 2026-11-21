@@ -350,7 +350,7 @@ export class ChainAdapter {
     options: PayWithBudgetOptions
   ): Promise<PayWithBudgetResult<T>> {
     if (mode === "mock") {
-      return payWithBudgetMock<T>(url, options);
+      return { ...(await payWithBudgetMock<T>(url, options)), paymentMethod: "mock" };
     }
 
     // Live mode: BudgetVault.release() + x402 EIP-3009 payment flow on Avalanche Fuji
@@ -451,6 +451,7 @@ export class ChainAdapter {
           amountUsdc,
           payee: payTo,
           blocked: false,
+          paymentMethod: "x402",
         };
       }
 
@@ -489,10 +490,12 @@ export class ChainAdapter {
         amountUsdc: formatUnits(amountRaw, 6),
         payee: options.payeeAddress,
         blocked: false,
+        // Endpoint khong tra 402: chi BudgetVault.release cho agent, khong co thanh toan x402 toi payee.
+        paymentMethod: "vault-release",
       };
     }
 
-    return payWithBudgetMock<T>(url, options);
+    return { ...(await payWithBudgetMock<T>(url, options)), paymentMethod: "mock" };
   }
 
   public async attemptRogueRelease(

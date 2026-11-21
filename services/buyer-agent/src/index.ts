@@ -11,6 +11,7 @@ import {
   type DemoStageId,
   type DemoStateSnapshot,
   type DemoTimelineEvent,
+  type PayWithBudgetResult,
   type QuoteResponse,
   type VerifyResponse,
 } from "../../../shared/types.js";
@@ -177,6 +178,13 @@ function getSnapshot(): DemoStateSnapshot {
   };
 }
 
+/** Mo ta cach thanh toan THAT (khong ghi "x402" neu khong co thanh toan x402). */
+function payName(method?: PayWithBudgetResult["paymentMethod"]): string {
+  if (method === "x402") return "x402";
+  if (method === "vault-release") return "BudgetVault release only (endpoint has no x402, payee not paid on-chain)";
+  return "simulated x402 (mock)";
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise<void>> {
@@ -225,7 +233,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor A quote via ${payName(resA.paymentMethod)} — BudgetVault released 0.002 USDC to Agent wallet.`,
+          metadata: { paymentMethod: resA.paymentMethod },
           amountUsdc: resA.amountUsdc,
           payee: resA.payee,
           txHash: resA.txHash || resA.releaseTxHash,
@@ -255,7 +264,8 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor B quote via ${payName(resB.paymentMethod)} — BudgetVault released 0.002 USDC to Agent wallet.`,
+          metadata: { paymentMethod: resB.paymentMethod },
           amountUsdc: resB.amountUsdc,
           payee: resB.payee,
           txHash: resB.txHash || resB.releaseTxHash,
@@ -287,7 +297,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor A quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor A quote via ${payName("mock")} — BudgetVault released 0.002 USDC to Agent wallet.`,
           amountUsdc: "0.002",
           payee: cfg.actors.vendorA,
           txHash: fakeTxHash(),
@@ -297,7 +307,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           stageId: "buy_quotes",
           contract: "BudgetVault",
           eventType: "Released",
-          summary: "Purchased Vendor B quote via x402 — BudgetVault released 0.002 USDC to Agent wallet.",
+          summary: `Purchased Vendor B quote via ${payName("mock")} — BudgetVault released 0.002 USDC to Agent wallet.`,
           amountUsdc: "0.002",
           payee: cfg.actors.vendorB,
           txHash: fakeTxHash(),
@@ -388,6 +398,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
     async () => {
       let criticATxHash = "";
       let criticARes: CriticReviewResponse | null = null;
+      let criticAMethod: PayWithBudgetResult["paymentMethod"];
       try {
         const caRes = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_A_URL}/review`, {
           method: "POST",
@@ -396,27 +407,29 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         });
         criticATxHash = caRes.txHash || caRes.releaseTxHash;
         criticARes = caRes.data ?? null;
+        criticAMethod = caRes.paymentMethod;
       } catch (err) {
         console.error("[BuyerAgent] Critic A review failed:", err);
       }
       pushEvent({
         stepLabel: "1:20-1:35",
         stageId: "critics_verify",
-        contract: "x402",
+        contract: criticAMethod === "x402" ? "x402" : "BudgetVault",
         eventType: "AgentThought",
-        summary: `Critic A paid 0.01 USDC via x402 -> Ran vendor-style even tests, returned { found: ${criticARes?.found ?? false} }.`,
+        summary: `Critic A review fee 0.01 USDC via ${payName(criticAMethod)} -> Ran vendor-style even tests, returned { found: ${criticARes?.found ?? false} }.`,
         amountUsdc: "0.01",
         payee: cfg.actors.criticA,
         challengeId: challenge1Id,
         txHash: criticATxHash || (mode === "live" ? undefined : fakeTxHash()),
         // Du lieu that tu phan hoi /review (khong co khi mock ma Critic khong chay).
         metadata: criticARes
-          ? { critic: "A", found: criticARes.found, notes: criticARes.notes, attempts: criticARes.attempts }
-          : { critic: "A", simulated: true },
+          ? { critic: "A", found: criticARes.found, notes: criticARes.notes, attempts: criticARes.attempts, paymentMethod: criticAMethod }
+          : { critic: "A", simulated: true, paymentMethod: criticAMethod },
       });
 
       let criticBRes: CriticReviewResponse | null = null;
       let cbPayTxHash = "";
+      let cbMethod: PayWithBudgetResult["paymentMethod"];
       try {
         const cb = await adapter.payWithBudget<CriticReviewResponse>(mode, `${CRITIC_B_URL}/review`, {
           method: "POST",
@@ -428,6 +441,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         }
         criticBRes = cb.data;
         cbPayTxHash = cb.txHash || cb.releaseTxHash;
+        cbMethod = cb.paymentMethod;
       } catch (err) {
         console.error("[BuyerAgent] Critic B review failed:", err);
         if (mode === "live") {
@@ -450,7 +464,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         stageId: "critics_verify",
         contract: "ChallengeMarket",
         eventType: "Submitted",
-        summary: "Critic B (seed=42) paid 0.01 USDC via x402, found counterexample, staked 0.02 USDC and submitted witnessHash.",
+        summary: `Critic B (seed=42) review fee 0.01 USDC via ${payName(cbMethod)}; found counterexample, staked 0.02 USDC and submitted witnessHash.`,
         amountUsdc: "0.02",
         payee: lastCriticBAddress,
         challengeId: challenge1Id,
@@ -459,6 +473,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           witnessHash,
           witness,
           critic: "B",
+          paymentMethod: cbMethod,
           notes: criticBRes?.notes,
           attempts: criticBRes?.attempts,
           simulated: !criticBRes?.witness,

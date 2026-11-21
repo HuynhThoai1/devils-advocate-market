@@ -49,6 +49,12 @@ export interface PayWithBudgetResult<T = unknown> {
   payee: string;
   blocked?: boolean;
   blockedReason?: BlockedReason;
+  /**
+   * Cach thanh toan THAT da chay (tuy chon): "x402" = ky EIP-3009 + header X-PAYMENT, facilitator thanh toan;
+   * "vault-release" = chi BudgetVault.release cho agent, endpoint khong doi x402 nen khong ai duoc tra on-chain;
+   * "mock" = gia lap.
+   */
+  paymentMethod?: "x402" | "vault-release" | "mock";
 }
 
 export interface QuoteResponse {

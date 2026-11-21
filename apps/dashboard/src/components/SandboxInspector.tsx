@@ -55,7 +55,7 @@ export function SandboxInspector({ events }: Props) {
         <div className={`critic-card ${criticARan ? "critic-done" : ""}`}>
           <div className="critic-head">
             <span>Critic A · Basic Suite</span>
-            <span className="critic-fee">$0.01 x402</span>
+            <span className="critic-fee">$0.01 review fee</span>
           </div>
           <div className="critic-body">
             {criticARan ? (
@@ -74,7 +74,7 @@ export function SandboxInspector({ events }: Props) {
           <div className="critic-head">
             <span>Critic B · Fuzzer (seed=42)</span>
             <span className="critic-fee">
-              {refuted ? "WON $0.22 USDC" : "$0.01 x402 + $0.02 Stake"}
+              {refuted ? "WON $0.22 USDC" : "$0.01 fee + $0.02 Stake"}
             </span>
           </div>
           <div className="critic-body">
