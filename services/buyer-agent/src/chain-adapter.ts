@@ -535,9 +535,9 @@ export class ChainAdapter {
       memo: string;
       defaultChallengeId: number;
     }
-  ): Promise<{ releaseTxHash: string; openTxHash: string; challengeId: number }> {
+  ): Promise<{ releaseTxHash: string; openTxHash: string; challengeId: number; deadlineMs?: number }> {
     if (mode === "live" && this.isLiveReady()) {
-      const { cfg, wallet, vault, market } = this.ensureLiveContracts();
+      const { cfg, provider, wallet, vault, market } = this.ensureLiveContracts();
       const bountyRaw = parseUnits(params.bountyUsdc, 6);
 
       const releaseTx = await vault.release(
@@ -594,10 +594,22 @@ export class ChainAdapter {
         }
       }
 
+      // Deadline THAT cua phien (challenges(id).deadline, tinh theo dong ho chain). Doi ra moc thoi gian cua may
+      // bang cach lay deadline tru thoi diem khoi mo phien, de Dashboard dem nguoc dung ca khi dong ho chain lech.
+      let deadlineMs: number | undefined;
+      try {
+        const ch = await market.challenges(BigInt(challengeId));
+        const openBlock = openRec ? await provider.getBlock(openRec.blockNumber) : null;
+        if (openBlock) deadlineMs = Date.now() + (Number(ch.deadline) - openBlock.timestamp) * 1000;
+      } catch (err) {
+        console.error("[BuyerAgent] Khong doc duoc deadline cua phien:", (err as Error).message);
+      }
+
       return {
         releaseTxHash: releaseRec?.hash || releaseTx.hash,
         openTxHash: openRec?.hash || openTx.hash,
         challengeId,
+        deadlineMs,
       };
     }
 

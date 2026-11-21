@@ -113,7 +113,9 @@ function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTime
     }
   } else if (fullEvent.eventType === "Opened") {
     activeChallengeId = fullEvent.challengeId ?? activeChallengeId;
-    challengeDeadlineMs = Date.now() + 30_000;
+    // Han chot lay tu deadline cua phien (do luc mo phien tinh); khong co thi khong dem.
+    challengeDeadlineMs =
+      typeof fullEvent.metadata?.deadlineMs === "number" ? (fullEvent.metadata.deadlineMs as number) : null;
   } else if (fullEvent.eventType === "Refuted") {
     challengeDeadlineMs = null;
   } else if (fullEvent.eventType === "Cleared") {
@@ -379,6 +381,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
           artifactHash: selected.artifactHash,
           harnessHash: selected.harnessHash,
           windowSeconds: challenge1Window,
+          deadlineMs: opened1.deadlineMs ?? Date.now() + challenge1Window * 1000,
         },
       });
     },
@@ -591,6 +594,10 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         amountUsdc: plan.bountyUsdc,
         challengeId: challenge2Id,
         txHash: opened2.openTxHash,
+        metadata: {
+          windowSeconds: plan.windowSeconds,
+          deadlineMs: opened2.deadlineMs ?? Date.now() + plan.windowSeconds * 1000,
+        },
       });
     },
     async () => {

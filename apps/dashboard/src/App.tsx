@@ -79,6 +79,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     contract: "ChallengeMarket",
     eventType: "Opened",
     summary: "Challenge #1 Opened for Vendor A (v1) — 30s challenge window, 0.20 USDC bounty locked.",
+    metadata: { windowSeconds: 30 },
     amountUsdc: "0.20",
     challengeId: 1,
     txHash: "0x11223344556677889900aabbccddeeff00112233445566778899aabbccdd0005",
@@ -153,6 +154,7 @@ const STANDALONE_DEMO_SCRIPT: Omit<DashboardEvent, "id" | "timestamp">[] = [
     eventType: "Opened",
     summary:
       "Vendor A submitted patched v2 (remainder compensation). Challenge #2 Opened (30s window, 0.20 USDC bounty).",
+    metadata: { windowSeconds: 30 },
     amountUsdc: "0.20",
     challengeId: 2,
     txHash: "0x55667788990011223344aabbccddeeff00112233445566778899aabbccdd0009",
@@ -245,25 +247,33 @@ export default function App() {
     };
   }, [serverConnected, events.length]);
 
+  // Dem nguoc theo deadline cua phien (metadata.deadlineMs tu Buyer Agent; replay thi tinh tu windowSeconds).
+  const [deadlineMs, setDeadlineMs] = useState<number | null>(null);
   useEffect(() => {
     const latestChallengeEvent = [...events]
       .reverse()
       .find((e) => e.eventType === "Opened" || e.eventType === "Refuted" || e.eventType === "Cleared");
-
-    if (latestChallengeEvent?.eventType === "Opened") {
-      setCountdown(30);
-    } else {
-      setCountdown(0);
+    if (latestChallengeEvent?.eventType !== "Opened") {
+      setDeadlineMs(null);
+      return;
     }
+    const m = latestChallengeEvent.metadata;
+    if (typeof m?.deadlineMs === "number") setDeadlineMs(m.deadlineMs);
+    else if (typeof m?.windowSeconds === "number")
+      setDeadlineMs(Date.parse(latestChallengeEvent.timestamp) + m.windowSeconds * 1000);
+    else setDeadlineMs(null);
   }, [events]);
 
   useEffect(() => {
-    if (countdown <= 0) return;
-    const id = window.setInterval(() => {
-      setCountdown((c) => (c > 0 ? c - 1 : 0));
-    }, 1000);
+    if (deadlineMs === null) {
+      setCountdown(0);
+      return;
+    }
+    const tick = () => setCountdown(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 500);
     return () => window.clearInterval(id);
-  }, [countdown]);
+  }, [deadlineMs]);
 
   const metrics = useMemo(() => {
     let vaultBalance = 10.0;
@@ -504,7 +514,7 @@ export default function App() {
               }`}
             >
               {metrics.challengeStatus}
-              {metrics.challengeStatus === "OPEN" ? ` · ${countdown}s` : ""}
+              {metrics.challengeStatus === "OPEN" && deadlineMs !== null ? ` · ${countdown}s` : ""}
             </span>
           </div>
 
