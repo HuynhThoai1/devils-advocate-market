@@ -50,6 +50,49 @@ let challengeDeadlineMs: number | null = null;
 let eventHistory: DemoTimelineEvent[] = [];
 let pendingSteps: Array<() => Promise<void>> = [];
 
+// So lieu THAT doc tu chain (chi dung khi mode live va da cau hinh Vault). Mock giu so gia.
+type ChainStats = Awaited<ReturnType<ChainAdapter["readVaultStats"]>>;
+let chainStats: ChainStats | null = null;
+let chainStatsError = false;
+let statsFromBlock = 0;
+let statsRefreshing: Promise<void> | null = null;
+
+function useChain(): boolean {
+  return currentMode === "live" && adapter.isVaultLiveReady();
+}
+
+async function refreshChainStats(): Promise<void> {
+  if (!useChain()) return;
+  // Gom cac lan goi dong thoi thanh mot lan doc.
+  statsRefreshing ??= (async () => {
+    try {
+      chainStats = await adapter.readVaultStats(statsFromBlock);
+      chainStatsError = false;
+    } catch (err) {
+      chainStatsError = true;
+      console.error("[BuyerAgent] Khong doc duoc so lieu Vault tu chain:", (err as Error).message);
+    } finally {
+      statsRefreshing = null;
+    }
+  })();
+  return statsRefreshing;
+}
+
+/** Dat moc dem Released/Blocked tai khoi hien tai (goi khi bat dau / reset mot lan demo). */
+async function resetChainBaseline(): Promise<void> {
+  chainStats = null;
+  chainStatsError = false;
+  if (!useChain()) return;
+  try {
+    statsFromBlock = (await adapter.getBlockNumber()) + 1;
+  } catch (err) {
+    chainStatsError = true;
+    console.error("[BuyerAgent] Khong doc duoc so khoi hien tai:", (err as Error).message);
+    return;
+  }
+  await refreshChainStats();
+}
+
 function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTimelineEvent {
   const fullEvent: DemoTimelineEvent = {
     ...event,
@@ -62,19 +105,22 @@ function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTime
   }
 
   const amt = Number(fullEvent.amountUsdc || 0);
+  const simulate = !useChain();
   if (fullEvent.eventType === "Released") {
-    vaultBalance = Math.max(0, vaultBalance - amt);
-    dailySpent += amt;
+    if (simulate) {
+      vaultBalance = Math.max(0, vaultBalance - amt);
+      dailySpent += amt;
+    }
   } else if (fullEvent.eventType === "Opened") {
     activeChallengeId = fullEvent.challengeId ?? activeChallengeId;
     challengeDeadlineMs = Date.now() + 30_000;
   } else if (fullEvent.eventType === "Refuted") {
     challengeDeadlineMs = null;
   } else if (fullEvent.eventType === "Cleared") {
-    vaultBalance += 0.2;
+    if (simulate) vaultBalance += 0.2;
     challengeDeadlineMs = null;
   } else if (fullEvent.eventType === "LargeExecuted") {
-    vaultBalance = Math.max(0, vaultBalance - amt);
+    if (simulate) vaultBalance = Math.max(0, vaultBalance - amt);
   }
 
   eventHistory.push(fullEvent);
@@ -101,12 +147,15 @@ function resetState(mode?: DemoRunMode) {
 
 function getSnapshot(): DemoStateSnapshot {
   const cfg = adapter.getAddresses();
+  const onChain = useChain() && chainStats !== null;
+  const unavailable = useChain() && chainStats === null;
   return {
     mode: currentMode,
     stage: currentStage,
     isRunningDemo,
-    vaultBalanceUsdc: vaultBalance.toFixed(3),
-    dailySpentUsdc: dailySpent.toFixed(3),
+    // Live: so du that cua BudgetVault tren chain. Mock: so gia (bat dau tu 10.0).
+    vaultBalanceUsdc: onChain ? chainStats!.balanceUsdc : unavailable ? "0" : vaultBalance.toFixed(3),
+    dailySpentUsdc: onChain ? chainStats!.dailySpentUsdc : unavailable ? "0" : dailySpent.toFixed(3),
     activeChallengeId,
     challengeDeadlineMs,
     contracts: {
@@ -115,6 +164,14 @@ function getSnapshot(): DemoStateSnapshot {
       usdc: cfg.usdc,
     },
     events: eventHistory,
+    ...(onChain
+      ? {
+          releasedCount: chainStats!.releasedCount,
+          blockedCount: chainStats!.blockedCount,
+          chainId: chainStats!.chainId,
+        }
+      : {}),
+    balanceSource: onChain ? "chain" : unavailable || chainStatsError ? "unavailable" : "simulated",
   };
 }
 
@@ -541,6 +598,7 @@ async function runScenario(mode: DemoRunMode, tier: 1 | 2, fast: boolean) {
   if (isRunningDemo) return;
   isRunningDemo = true;
   resetState(mode);
+  await resetChainBaseline();
   const stepDelay = fast ? 350 : 1300;
 
   try {
@@ -570,7 +628,8 @@ app.get("/health", (_req, res) => {
   });
 });
 
-app.get("/state", (_req, res) => {
+app.get("/state", async (_req, res) => {
+  await refreshChainStats();
   res.json(getSnapshot());
 });
 
@@ -612,6 +671,7 @@ app.post("/demo/step", async (req, res) => {
   const body = (req.body || {}) as { mode?: DemoRunMode; tier?: 1 | 2 };
   if (pendingSteps.length === 0) {
     resetState(body.mode || currentMode);
+    await resetChainBaseline();
     pendingSteps = buildScenarioSteps(currentMode, body.tier === 1 ? 1 : 2);
   }
   const next = pendingSteps.shift();
@@ -623,9 +683,10 @@ app.post("/demo/step", async (req, res) => {
   res.json({ done: pendingSteps.length === 0, remaining: pendingSteps.length, state: getSnapshot() });
 });
 
-app.post("/demo/reset", (req, res) => {
+app.post("/demo/reset", async (req, res) => {
   const body = (req.body || {}) as { mode?: DemoRunMode };
   resetState(body.mode);
+  await resetChainBaseline();
   res.json({ reset: true, state: getSnapshot() });
 });
 

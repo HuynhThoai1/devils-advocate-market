@@ -4,7 +4,7 @@ import { ExplorerDrawer } from "./components/ExplorerDrawer.tsx";
 import { PromptInjectionAlert } from "./components/PromptInjectionAlert.tsx";
 import { SandboxInspector } from "./components/SandboxInspector.tsx";
 import { TeleprompterBar } from "./components/TeleprompterBar.tsx";
-import type { DashboardEvent, DemoRunMode, DemoStageId } from "./types.ts";
+import type { DashboardEvent, DashboardState, DemoRunMode, DemoStageId } from "./types.ts";
 
 const AGENT_API_URL = import.meta.env.VITE_BUYER_AGENT_URL || "http://localhost:4005";
 const SNOWTRACE_BASE = "https://testnet.snowtrace.io/tx/";
@@ -191,6 +191,7 @@ export default function App() {
     usdc: "0x5425890298aed601595a70AB815c96711a31Bc65",
   });
 
+  const [snapshot, setSnapshot] = useState<DashboardState | null>(null);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -218,6 +219,28 @@ export default function App() {
     };
     return () => es.close();
   }, []);
+
+  // So lieu Vault: hoi lai Buyer Agent sau moi su kien va 3 giay mot lan (live: doc that tu chain).
+  useEffect(() => {
+    if (!serverConnected) {
+      setSnapshot(null);
+      return;
+    }
+    let cancelled = false;
+    const load = () =>
+      fetch(`${AGENT_API_URL}/state`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((s) => {
+          if (!cancelled && s) setSnapshot(s as DashboardState);
+        })
+        .catch(() => {});
+    load();
+    const id = window.setInterval(load, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [serverConnected, events.length]);
 
   useEffect(() => {
     const latestChallengeEvent = [...events]
@@ -279,6 +302,21 @@ export default function App() {
       latestEvent,
     };
   }, [events]);
+
+  // Co "chain" = so that tu BudgetVault tren chain. Con lai (mock / replay) = so gia tinh tu cac su kien.
+  const onChainStats = snapshot?.balanceSource === "chain" ? snapshot : null;
+  const vaultBalanceText = onChainStats
+    ? Number(onChainStats.vaultBalanceUsdc).toFixed(3)
+    : snapshot?.balanceSource === "unavailable"
+    ? "—"
+    : metrics.vaultBalance;
+  const releasedShown = onChainStats?.releasedCount ?? metrics.releasedCount;
+  const blockedShown = onChainStats?.blockedCount ?? metrics.blockedCount;
+  const statsSourceLabel = onChainStats
+    ? "on-chain"
+    : snapshot?.balanceSource === "unavailable"
+    ? "chain unreachable"
+    : "simulated";
 
   async function handleStartDemo(tier: 1 | 2) {
     if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -425,19 +463,19 @@ export default function App() {
           </div>
           <div className="stat-grid">
             <div className="stat-box">
-              <div className="stat-label">Vault Balance</div>
-              <div className="stat-value">{metrics.vaultBalance} USDC</div>
+              <div className="stat-label">Vault Balance ({statsSourceLabel})</div>
+              <div className="stat-value">{vaultBalanceText} USDC</div>
             </div>
             <div className="stat-box">
               <div className="stat-label">Small Spends (Released)</div>
               <div className="stat-value" style={{ color: "var(--blue)" }}>
-                {metrics.releasedCount}
+                {releasedShown}
               </div>
             </div>
             <div className="stat-box">
               <div className="stat-label">Blocked Attempts</div>
               <div className="stat-value" style={{ color: "var(--red)" }}>
-                {metrics.blockedCount}
+                {blockedShown}
               </div>
             </div>
           </div>

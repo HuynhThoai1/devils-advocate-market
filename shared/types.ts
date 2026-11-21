@@ -165,4 +165,11 @@ export interface DemoStateSnapshot {
     usdc: string;
   };
   events: DemoTimelineEvent[];
+  /** Cac truong duoi day tuy chon: chi co so that khi balanceSource = "chain". */
+  releasedCount?: number;
+  blockedCount?: number;
+  /** "chain" = doc tu chain; "simulated" = so gia (mock); "unavailable" = live nhung khong doc duoc chain. */
+  balanceSource?: "chain" | "simulated" | "unavailable";
+  /** chainId cua mang dang noi (chi co khi doc duoc chain). */
+  chainId?: number;
 }

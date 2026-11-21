@@ -175,6 +175,42 @@ export class ChainAdapter {
     };
   }
 
+  /** So khoi hien tai cua chain dang noi (de danh dau moc dem Released/Blocked cua mot lan demo). */
+  public async getBlockNumber(): Promise<number> {
+    const { provider } = this.ensureVaultContract();
+    return provider.getBlockNumber();
+  }
+
+  /**
+   * Doc so lieu THAT tu chain cho Dashboard: so du USDC cua BudgetVault, dailySpent,
+   * va so su kien Released / Blocked cua Vault tu `fromBlock` tro di.
+   */
+  public async readVaultStats(fromBlock: number): Promise<{
+    balanceUsdc: string;
+    dailySpentUsdc: string;
+    releasedCount: number;
+    blockedCount: number;
+    chainId: number;
+  }> {
+    const { vault, provider } = this.ensureVaultContract();
+    const usdcAddress: string = await vault.usdc();
+    const usdc = new Contract(usdcAddress, ["function balanceOf(address) view returns (uint256)"], provider);
+    const [balance, dailySpent, released, blocked, network] = await Promise.all([
+      usdc.balanceOf(await vault.getAddress()) as Promise<bigint>,
+      vault.dailySpent() as Promise<bigint>,
+      vault.queryFilter("Released", fromBlock),
+      vault.queryFilter("Blocked", fromBlock),
+      provider.getNetwork(),
+    ]);
+    return {
+      balanceUsdc: formatUnits(balance, 6),
+      dailySpentUsdc: formatUnits(dailySpent, 6),
+      releasedCount: released.length,
+      blockedCount: blocked.length,
+      chainId: Number(network.chainId),
+    };
+  }
+
   /**
    * Attaches real-time Fuji event listeners when running in live mode.
    */
