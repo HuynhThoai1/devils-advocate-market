@@ -195,6 +195,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
   let challenge1Id = 1;
   let challenge2Id = 2;
   let lastResolveTxHash = "";
+  let lastVerify: VerifyResponse | null = null;
   let lastCriticBAddress = cfg.actors.criticB;
   // URL ban sua (v2) de Critic thu o phien #2; mac dinh la endpoint artifact cua Paid APIs.
   let fixedArtifactUrl = `${PAID_APIS_URL}/artifacts/fixed`;
@@ -506,6 +507,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
       }
 
       lastResolveTxHash = verifyData?.resolveTxHash || "";
+      lastVerify = verifyData;
       const fmtWitness = (w: { total: number; weights: number[] }) =>
         `{ total: ${w.total}, weights: [${w.weights.join(", ")}] }`;
       const real = Boolean(criticBRes?.witness);
@@ -547,6 +549,25 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
       });
     },
     async () => {
+      // Chi Verifier xac nhan (valid === true) moi la Refuted; valid === false la bai bi bac (Rejected).
+      const outcome = challengeOutcome(lastVerify);
+      if (outcome === "unknown" && mode === "live") {
+        throw new Error(`Verifier khong tra ket qua cho phien #${challenge1Id}: khong the bao Refuted`);
+      }
+      if (outcome === "rejected") {
+        pushEvent({
+          stepLabel: "1:55-2:10",
+          stageId: "refuted_saved",
+          contract: "ChallengeMarket",
+          eventType: "Rejected",
+          summary: `Challenge #${challenge1Id} -> counterexample REJECTED by Verifier (harness passed). Critic B's 0.02 USDC stake is forfeited to refundTo; challenge stays Open, NOT refuted.`,
+          amountUsdc: "0.02",
+          payee: lastCriticBAddress,
+          challengeId: challenge1Id,
+          txHash: lastResolveTxHash || undefined,
+        });
+        return;
+      }
       pushEvent({
         stepLabel: "1:55-2:10",
         stageId: "refuted_saved",
@@ -556,7 +577,7 @@ function buildScenarioSteps(mode: DemoRunMode, tier: 1 | 2): Array<() => Promise
         amountUsdc: "0.22",
         payee: lastCriticBAddress,
         challengeId: challenge1Id,
-        txHash: lastResolveTxHash || fakeTxHash(),
+        txHash: lastResolveTxHash || (mode === "live" ? undefined : fakeTxHash()),
       });
     },
     async () => {

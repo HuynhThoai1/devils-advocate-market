@@ -566,7 +566,7 @@ export default function App() {
           <div className="timeline-list">
             {events.map((ev) => {
               const rowClass =
-                ev.eventType === "Blocked"
+                ev.eventType === "Blocked" || ev.eventType === "Rejected"
                   ? "event-blocked"
                   : ev.eventType === "Refuted"
                   ? "event-refuted"
