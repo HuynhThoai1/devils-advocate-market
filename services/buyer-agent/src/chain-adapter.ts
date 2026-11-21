@@ -181,33 +181,62 @@ export class ChainAdapter {
     return provider.getBlockNumber();
   }
 
+  // Quet log cong don de dem Released/Blocked: RPC cong khai cua Fuji gioi han eth_getLogs toi da 100 khoi moi lan.
+  private usdcAddressCache: string | null = null;
+  private chainIdCache: number | null = null;
+  private logScan: { from: number; scannedTo: number; released: number; blocked: number } | null = null;
+
   /**
-   * Doc so lieu THAT tu chain cho Dashboard: so du USDC cua BudgetVault, dailySpent,
-   * va so su kien Released / Blocked cua Vault tu `fromBlock` tro di.
+   * Doc so lieu THAT tu chain cho Dashboard: so du USDC cua BudgetVault, dailySpent (khong can log),
+   * va so su kien Released / Blocked cua Vault tu `fromBlock` tro di (quet tung doan 45 khoi (2 truy van moi lo, RPC gioi han 100 khoi/lo), cong don).
+   * releasedCount/blockedCount la undefined neu khong quet duoc (so du van doc duoc).
    */
   public async readVaultStats(fromBlock: number): Promise<{
     balanceUsdc: string;
     dailySpentUsdc: string;
-    releasedCount: number;
-    blockedCount: number;
+    releasedCount?: number;
+    blockedCount?: number;
     chainId: number;
   }> {
     const { vault, provider } = this.ensureVaultContract();
-    const usdcAddress: string = await vault.usdc();
-    const usdc = new Contract(usdcAddress, ["function balanceOf(address) view returns (uint256)"], provider);
-    const [balance, dailySpent, released, blocked, network] = await Promise.all([
+    // Dia chi USDC va chainId khong doi: doc mot lan, de moi lan lam moi chi con balanceOf + dailySpent + blockNumber.
+    this.usdcAddressCache ??= (await vault.usdc()) as string;
+    const usdc = new Contract(this.usdcAddressCache, ["function balanceOf(address) view returns (uint256)"], provider);
+    this.chainIdCache ??= Number((await provider.getNetwork()).chainId);
+    const [balance, dailySpent, latest] = await Promise.all([
       usdc.balanceOf(await vault.getAddress()) as Promise<bigint>,
       vault.dailySpent() as Promise<bigint>,
-      vault.queryFilter("Released", fromBlock),
-      vault.queryFilter("Blocked", fromBlock),
-      provider.getNetwork(),
+      provider.getBlockNumber(),
     ]);
+
+    let releasedCount: number | undefined;
+    let blockedCount: number | undefined;
+    try {
+      if (latest - fromBlock > 5000) throw new Error("moc dem qua xa, bo qua dem su kien");
+      if (!this.logScan || this.logScan.from !== fromBlock) {
+        this.logScan = { from: fromBlock, scannedTo: fromBlock - 1, released: 0, blocked: 0 };
+      }
+      const scan = this.logScan;
+      while (scan.scannedTo < latest) {
+        const start = scan.scannedTo + 1;
+        const end = Math.min(start + 44, latest); // 2 truy van/lo x 45 khoi = 90 < gioi han 100 khoi cua RPC
+        const [rel, blk] = await Promise.all([vault.queryFilter("Released", start, end), vault.queryFilter("Blocked", start, end)]);
+        scan.released += rel.length;
+        scan.blocked += blk.length;
+        scan.scannedTo = end;
+      }
+      releasedCount = scan.released;
+      blockedCount = scan.blocked;
+    } catch (err) {
+      console.error("[BuyerAgent] Khong dem duoc su kien Released/Blocked:", (err as Error).message);
+    }
+
     return {
       balanceUsdc: formatUnits(balance, 6),
       dailySpentUsdc: formatUnits(dailySpent, 6),
-      releasedCount: released.length,
-      blockedCount: blocked.length,
-      chainId: Number(network.chainId),
+      releasedCount,
+      blockedCount,
+      chainId: this.chainIdCache,
     };
   }
 

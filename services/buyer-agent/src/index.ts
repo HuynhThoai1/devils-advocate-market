@@ -58,6 +58,10 @@ let chainStats: ChainStats | null = null;
 let chainStatsError = false;
 let statsFromBlock = 0;
 let statsRefreshing: Promise<void> | null = null;
+let statsAt = 0; // thoi diem doc chain thanh cong gan nhat
+let statsTriedAt = 0; // thoi diem thu doc gan nhat
+const STATS_MIN_INTERVAL_MS = 2000; // RPC cong khai gioi han toc do: gom cac lan hoi cua dashboard
+const STATS_STALE_GRACE_MS = 15000; // loi tam thoi: giu so cu toi da 15 giay
 
 function useChain(): boolean {
   return currentMode === "live" && adapter.isVaultLiveReady();
@@ -65,12 +69,19 @@ function useChain(): boolean {
 
 async function refreshChainStats(): Promise<void> {
   if (!useChain()) return;
+  if (!statsRefreshing && chainStats && Date.now() - statsTriedAt < STATS_MIN_INTERVAL_MS) return;
   // Gom cac lan goi dong thoi thanh mot lan doc.
   statsRefreshing ??= (async () => {
+    statsTriedAt = Date.now();
     try {
+      // Chua co moc (chua chay demo): lay khoi hien tai, de khong quet lich su.
+      if (statsFromBlock === 0) statsFromBlock = (await adapter.getBlockNumber()) + 1;
       chainStats = await adapter.readVaultStats(statsFromBlock);
+      statsAt = Date.now();
       chainStatsError = false;
     } catch (err) {
+      // Loi tam thoi (vd 429): giu so cu toi da 15 giay; qua han thi bo, de khong hien so cu nhu so that.
+      if (Date.now() - statsAt > STATS_STALE_GRACE_MS) chainStats = null;
       chainStatsError = true;
       console.error("[BuyerAgent] Khong doc duoc so lieu Vault tu chain:", (err as Error).message);
     } finally {
@@ -84,6 +95,8 @@ async function refreshChainStats(): Promise<void> {
 async function resetChainBaseline(): Promise<void> {
   chainStats = null;
   chainStatsError = false;
+  statsFromBlock = 0;
+  statsTriedAt = 0;
   if (!useChain()) return;
   try {
     statsFromBlock = (await adapter.getBlockNumber()) + 1;
@@ -108,6 +121,8 @@ function pushEvent(event: Omit<DemoTimelineEvent, "id" | "timestamp">): DemoTime
 
   const amt = Number(fullEvent.amountUsdc || 0);
   const simulate = !useChain();
+  // Co su kien moi (giao dich da xac nhan): lan hoi /state ke tiep phai doc chain moi, khong dung so trong bo gom 2 giay.
+  if (!simulate) statsTriedAt = 0;
   if (fullEvent.eventType === "Released") {
     if (simulate) {
       vaultBalance = Math.max(0, vaultBalance - amt);
