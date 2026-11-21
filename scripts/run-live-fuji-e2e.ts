@@ -166,7 +166,7 @@ async function main() {
     console.log("Live E2E triggered:", await startRes.json());
 
     const seenIds = new Set<string>();
-    const deadlineMs = Date.now() + 180_000;
+    const deadlineMs = Date.now() + 420_000; // phien #2 live co cua so 60s + 2 lan thue Critic: 180s la khong du
     let finalHealth: { isRunningDemo: boolean; lastError?: string | null } = { isRunningDemo: true };
     let finalState: DemoStateSnapshot | null = null;
 
@@ -194,7 +194,7 @@ async function main() {
     }
 
     if (finalHealth.isRunningDemo) {
-      throw new Error("Timed out after 180s waiting for live demo to finish");
+      throw new Error("Timed out after 420s waiting for live demo to finish");
     }
     if (finalHealth.lastError) {
       throw new Error(`BuyerAgent reported lastError: ${finalHealth.lastError}`);
